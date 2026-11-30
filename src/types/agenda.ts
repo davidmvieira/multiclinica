@@ -12,6 +12,7 @@ export type MemberRole =
   | 'admin'
   | 'unit_manager'
   | 'reception'
+  | 'financial'
   | 'professional'
   | 'delegated_manager';
 

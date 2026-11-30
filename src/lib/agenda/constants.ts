@@ -83,6 +83,7 @@ export const ROLE_LABELS: Record<MemberRole, string> = {
   admin: 'Administrador da clínica',
   unit_manager: 'Gestor da unidade',
   reception: 'Recepção',
+  financial: 'Financeiro',
   professional: 'Profissional',
   delegated_manager: 'Gestor delegado',
 };

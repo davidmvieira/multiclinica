@@ -31,7 +31,12 @@ const ROLE_OPTIONS: { value: MemberRole; label: string; hint: string }[] = [
   {
     value: 'reception',
     label: ROLE_LABELS.reception,
-    hint: 'Opera agendamentos, pacientes e confirmações na recepção.',
+    hint: 'Opera agendamentos, pacientes e cobranças na recepção, sem acesso a prontuários clínicos (LGPD).',
+  },
+  {
+    value: 'financial',
+    label: ROLE_LABELS.financial,
+    hint: 'Acesso total às cobranças, recebimentos, convênios e tabelas financeiras, bloqueado de anotações clínicas (LGPD).',
   },
   {
     value: 'professional',

@@ -141,6 +141,7 @@ export interface PatientDetailPayload {
   role: MemberRole;
   isAdmin: boolean;
   canAuthorClinical: boolean;
+  clinicalAccessRestricted?: boolean;
   currentUserId: string;
   patient: PatientRecord;
   records: MedicalRecordEntry[];

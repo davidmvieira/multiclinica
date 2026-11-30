@@ -18,7 +18,10 @@ import {
   sanitizeEvaScore,
   syncFinalizedEvolutionToMedicalRecord,
 } from '@/lib/evolutions/server';
-import { canUserAuthorClinicalRecord } from '@/lib/patients/server';
+import {
+  canUserAuthorClinicalRecord,
+  canUserViewClinicalData,
+} from '@/lib/patients/server';
 import { getPlanBySlug, isValidPlanSlug } from '@/lib/plans';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
@@ -125,13 +128,33 @@ export async function GET(req: NextRequest) {
     }
 
     const isOwner = context.organization.owner_user_id === session.user.id;
-    const canAuthorClinical = await canUserAuthorClinicalRecord(
-      supabase,
-      context.organization.id,
-      session.user.id,
-      context.role,
-      isOwner
-    );
+    const [canAuthorClinical, canViewClinical] = await Promise.all([
+      canUserAuthorClinicalRecord(
+        supabase,
+        context.organization.id,
+        session.user.id,
+        context.role,
+        isOwner
+      ),
+      canUserViewClinicalData(
+        supabase,
+        context.organization.id,
+        session.user.id,
+        context.role,
+        isOwner
+      ),
+    ]);
+
+    if (!canViewClinical) {
+      return NextResponse.json(
+        {
+          error:
+            'Acesso restrito pela LGPD: perfis exclusivos de Financeiro e Recepção não possuem acesso às evoluções clínicas.',
+          code: 'CLINICAL_ACCESS_RESTRICTED',
+        },
+        { status: 403 }
+      );
+    }
 
     const [profsRes, patientsRes, unitsRes, servicesRes, specialtiesRes] =
       await Promise.all([

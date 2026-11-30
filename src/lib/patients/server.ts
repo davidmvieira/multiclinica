@@ -74,6 +74,34 @@ export async function canUserAuthorClinicalRecord(
   return Boolean(prof?.id);
 }
 
+export async function canUserViewClinicalData(
+  supabase: SupabaseClient,
+  organizationId: string,
+  userId: string,
+  role: MemberRole,
+  isOwner: boolean
+): Promise<boolean> {
+  if (
+    isOwner ||
+    role === 'admin' ||
+    role === 'unit_manager' ||
+    role === 'professional'
+  ) {
+    return true;
+  }
+
+  // Exclusive financial or reception roles do not view clinical notes/evaluations/evolutions (LGPD)
+  const { data: prof } = await supabase
+    .from('professionals')
+    .select('id')
+    .eq('organization_id', organizationId)
+    .eq('user_id', userId)
+    .eq('is_active', true)
+    .maybeSingle();
+
+  return Boolean(prof?.id);
+}
+
 function cleanText(
   value: unknown,
   maxLength = 160

@@ -18,7 +18,10 @@ import {
   syncFinalizedEvaluationToMedicalRecord,
 } from '@/lib/evaluations/server';
 import { validateEvaluationForConclusion } from '@/lib/evaluations/templates-catalog';
-import { canUserAuthorClinicalRecord } from '@/lib/patients/server';
+import {
+  canUserAuthorClinicalRecord,
+  canUserViewClinicalData,
+} from '@/lib/patients/server';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import type {
@@ -69,6 +72,25 @@ export async function GET(
     return NextResponse.json(
       { error: 'Organização clínica não encontrada.' },
       { status: 404 }
+    );
+  }
+
+  const isOwner = context.organization.owner_user_id === session.user.id;
+  const canViewClinical = await canUserViewClinicalData(
+    supabase,
+    context.organization.id,
+    session.user.id,
+    context.role,
+    isOwner
+  );
+  if (!canViewClinical) {
+    return NextResponse.json(
+      {
+        error:
+          'Acesso restrito pela LGPD: perfis exclusivos de Financeiro e Recepção não visualizam avaliações clínicas.',
+        code: 'CLINICAL_ACCESS_RESTRICTED',
+      },
+      { status: 403 }
     );
   }
 

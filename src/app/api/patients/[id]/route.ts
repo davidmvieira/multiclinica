@@ -16,6 +16,7 @@ import {
 import {
   PATIENT_SELECT_FIELDS,
   canUserAuthorClinicalRecord,
+  canUserViewClinicalData,
   findDuplicatePatientByCpf,
   normalizeLegacyPatientRow,
   validatePatientPayload,
@@ -114,13 +115,22 @@ export async function GET(
 
   const patient = normalizeLegacyPatientRow(patientRow);
   const isOwner = context.organization.owner_user_id === session.user.id;
-  const canAuthorClinical = await canUserAuthorClinicalRecord(
-    supabase,
-    context.organization.id,
-    session.user.id,
-    context.role,
-    isOwner
-  );
+  const [canAuthorClinical, canViewClinical] = await Promise.all([
+    canUserAuthorClinicalRecord(
+      supabase,
+      context.organization.id,
+      session.user.id,
+      context.role,
+      isOwner
+    ),
+    canUserViewClinicalData(
+      supabase,
+      context.organization.id,
+      session.user.id,
+      context.role,
+      isOwner
+    ),
+  ]);
 
   const [recordsRes, addendaRes, auditRes, appointmentsRes, professionalsRes] =
     await Promise.all([
@@ -189,13 +199,17 @@ export async function GET(
     }
   }
 
-  const records: MedicalRecordEntry[] =
+  const rawRecords: MedicalRecordEntry[] =
     !recordsRes.error && recordsRes.data
       ? (recordsRes.data as Omit<MedicalRecordEntry, 'addenda'>[]).map((r) => ({
           ...r,
           addenda: addendaByRecordId.get(r.id) ?? [],
         }))
       : [];
+
+  const records = canViewClinical
+    ? rawRecords
+    : rawRecords.filter((r) => r.category === 'administrative');
 
   const auditLogs: PatientAuditLog[] =
     !auditRes.error && auditRes.data
@@ -227,6 +241,7 @@ export async function GET(
     role: context.role,
     isAdmin: context.isAdmin,
     canAuthorClinical,
+    clinicalAccessRestricted: !canViewClinical,
     currentUserId: session.user.id,
     patient,
     records,

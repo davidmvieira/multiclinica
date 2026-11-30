@@ -295,14 +295,16 @@ export default function PatientDetailWorkspace({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setOfficialExportOpen(true)}
-              className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Printer className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-              Prontuário Oficial
-            </button>
+            {!payload.clinicalAccessRestricted && (
+              <button
+                type="button"
+                onClick={() => setOfficialExportOpen(true)}
+                className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Printer className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                Prontuário Oficial
+              </button>
+            )}
 
             <button
               type="button"
@@ -333,6 +335,15 @@ export default function PatientDetailWorkspace({
           </div>
         </div>
       </section>
+
+      {payload.clinicalAccessRestricted && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+          <span>
+            Sigilo clínico (LGPD): seu perfil acessa dados cadastrais, agenda e registros administrativos, com anotações, avaliações e evoluções clínicas ocultadas.
+          </span>
+        </div>
+      )}
 
       {payload.migrationPending && (
         <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
