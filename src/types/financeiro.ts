@@ -56,6 +56,7 @@ export interface FinancialPriceItem {
   package_sessions_count: number;
   nominal_amount_cents: number;
   copay_amount_cents: number;
+  method_prices_cents?: Partial<Record<PaymentMethod, number>>;
   service_id: string | null;
   service_name?: string | null;
   is_active: boolean;
@@ -125,6 +126,7 @@ export interface FinancialChargeRecord {
   unit_id: string | null;
   unit_name: string | null;
   price_item_id: string | null;
+  service_id?: string | null;
   billing_origin: BillingOrigin;
   insurance_id: string | null;
   insurance_name_snapshot: string | null;
@@ -183,6 +185,16 @@ export interface FinanceOptionProfessional {
 export interface FinanceOptionService {
   id: string;
   name: string;
+  specialty_id: string | null;
+  specialty_name?: string | null;
+  unit_id?: string | null;
+  unit_name?: string | null;
+  professional_id?: string | null;
+  professional_name?: string | null;
+  duration_minutes: number;
+  billing_origin?: BillingOrigin;
+  package_sessions_count?: number;
+  is_active: boolean;
 }
 
 export interface FinanceOptionAppointment {
@@ -191,6 +203,7 @@ export interface FinanceOptionAppointment {
   patient_name: string;
   professional_id: string;
   professional_name: string;
+  service_id?: string | null;
   starts_at: string;
   status: string;
 }
@@ -212,6 +225,7 @@ export interface FinanceiroWorkspacePayload {
   isAdmin: boolean;
   canManageFinance: boolean;
   canManageCatalog: boolean;
+  canManagePrices?: boolean;
   currentUserId: string;
   currentUserName: string;
   summary: FinanceiroSummaryMetrics;

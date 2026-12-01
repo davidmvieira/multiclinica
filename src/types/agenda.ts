@@ -44,6 +44,8 @@ export interface AgendaProfessional {
   organization_id: string;
   unit_id: string | null;
   unit_ids?: string[];
+  unit_durations?: Record<string, number>;
+  specialty_units?: Record<string, string[]>;
   user_id: string | null;
   name: string;
   email: string | null;
@@ -114,6 +116,10 @@ export interface AgendaService {
   id: string;
   organization_id: string;
   specialty_id: string | null;
+  unit_id?: string | null;
+  professional_id?: string | null;
+  billing_origin?: 'particular_single' | 'particular_package' | 'insurance';
+  package_sessions_count?: number;
   name: string;
   duration_minutes: number;
   is_active: boolean;

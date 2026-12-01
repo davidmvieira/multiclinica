@@ -17,9 +17,11 @@ import {
   ALL_PAYMENT_METHODS,
   canUserManageFinance,
   canUserManageFinanceCatalog,
+  canUserManagePriceTable,
   isValidBillingOrigin,
   parseNonNegativeCents,
   recordFinancialAuditEvent,
+  sanitizeMethodPricesCents,
   triggerInvoiceTodoAutomation,
 } from '@/lib/financeiro/server';
 import { getPlanBySlug, isValidPlanSlug } from '@/lib/plans';
@@ -160,6 +162,7 @@ export async function GET(req: NextRequest) {
         isAdmin: true,
         canManageFinance: true,
         canManageCatalog: true,
+        canManagePrices: true,
         currentUserId: session.user.id,
         currentUserName: session.user.name || session.user.email || 'Usuário',
         summary: {
@@ -193,7 +196,7 @@ export async function GET(req: NextRequest) {
     }
 
     const isOwner = context.organization.owner_user_id === session.user.id;
-    const [profsRes, patientsRes, unitsRes, servicesRes, apptsRes] =
+    const [profsRes, patientsRes, unitsRes, specialtiesRes, servicesRes, apptsRes] =
       await Promise.all([
         supabase
           .from('professionals')
@@ -210,8 +213,14 @@ export async function GET(req: NextRequest) {
           .select('id, name')
           .eq('organization_id', context.organization.id),
         supabase
-          .from('services')
+          .from('specialties')
           .select('id, name')
+          .eq('organization_id', context.organization.id),
+        supabase
+          .from('services')
+          .select(
+            'id, name, specialty_id, unit_id, professional_id, billing_origin, package_sessions_count, duration_minutes, is_active'
+          )
           .eq('organization_id', context.organization.id)
           .order('name', { ascending: true }),
         supabase
@@ -233,6 +242,11 @@ export async function GET(req: NextRequest) {
     const hasActiveProf = professionals.some((p) => p.user_id === session.user.id);
     const canManage = canUserManageFinance(context.role, isOwner, hasActiveProf);
     const canManageCatalog = canUserManageFinanceCatalog(context.role, isOwner);
+    const canManagePrices = canUserManagePriceTable(
+      context.role,
+      isOwner,
+      hasActiveProf
+    );
 
     if (!canManage) {
       return NextResponse.json(
@@ -250,7 +264,63 @@ export async function GET(req: NextRequest) {
       cpf: string | null;
     }[];
     const units = (unitsRes.data ?? []) as { id: string; name: string }[];
-    const services = (servicesRes.data ?? []) as { id: string; name: string }[];
+    const specialties = (specialtiesRes.data ?? []) as {
+      id: string;
+      name: string;
+    }[];
+
+    let rawServices = (servicesRes.data ?? []) as Array<{
+      id: string;
+      name: string;
+      specialty_id?: string | null;
+      unit_id?: string | null;
+      professional_id?: string | null;
+      billing_origin?: string | null;
+      package_sessions_count?: number | null;
+      duration_minutes?: number | null;
+      is_active?: boolean;
+    }>;
+
+    if (servicesRes.error && servicesRes.error.code === '42703') {
+      const legacyServicesRes = await supabase
+        .from('services')
+        .select('id, name, specialty_id, duration_minutes, is_active')
+        .eq('organization_id', context.organization.id)
+        .order('name', { ascending: true });
+      rawServices = (legacyServicesRes.data ?? []) as typeof rawServices;
+    }
+
+    const profById = new Map(professionals.map((p) => [p.id, p]));
+    const patientById = new Map(patients.map((p) => [p.id, p]));
+    const unitById = new Map(units.map((u) => [u.id, u.name]));
+    const specialtyById = new Map(specialties.map((s) => [s.id, s.name]));
+
+    const services = rawServices.map((s) => ({
+      id: s.id,
+      name: s.name,
+      specialty_id: s.specialty_id ?? null,
+      specialty_name: s.specialty_id
+        ? specialtyById.get(s.specialty_id) ?? null
+        : null,
+      unit_id: s.unit_id ?? null,
+      unit_name: s.unit_id ? unitById.get(s.unit_id) ?? null : null,
+      professional_id: s.professional_id ?? null,
+      professional_name: s.professional_id
+        ? profById.get(s.professional_id)?.name ?? null
+        : null,
+      duration_minutes:
+        typeof s.duration_minutes === 'number' ? s.duration_minutes : 30,
+      billing_origin: isValidBillingOrigin(s.billing_origin)
+        ? s.billing_origin
+        : 'particular_single',
+      package_sessions_count:
+        typeof s.package_sessions_count === 'number' &&
+        s.package_sessions_count >= 1
+          ? s.package_sessions_count
+          : 1,
+      is_active: s.is_active !== false,
+    }));
+
     const appointments = (apptsRes.data ?? []) as {
       id: string;
       patient_id: string;
@@ -332,6 +402,7 @@ export async function GET(req: NextRequest) {
         isAdmin: context.isAdmin,
         canManageFinance: canManage,
         canManageCatalog,
+        canManagePrices,
         currentUserId: session.user.id,
         currentUserName: session.user.name || session.user.email || 'Usuário',
         summary: {
@@ -364,9 +435,6 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const profById = new Map(professionals.map((p) => [p.id, p]));
-    const patientById = new Map(patients.map((p) => [p.id, p]));
-    const unitById = new Map(units.map((u) => [u.id, u.name]));
     const serviceById = new Map(services.map((s) => [s.id, s.name]));
     const apptById = new Map(appointments.map((a) => [a.id, a]));
 
@@ -374,12 +442,14 @@ export async function GET(req: NextRequest) {
     const insuranceById = new Map(insurances.map((i) => [i.id, i.name]));
 
     const priceItems = (
-      (priceItemsRes.data ?? []) as Omit<
-        FinancialPriceItem,
-        'insurance_name' | 'service_name'
-      >[]
+      (priceItemsRes.data ?? []) as Array<
+        Omit<FinancialPriceItem, 'insurance_name' | 'service_name'> & {
+          method_prices_cents?: unknown;
+        }
+      >
     ).map((item) => ({
       ...item,
+      method_prices_cents: sanitizeMethodPricesCents(item.method_prices_cents),
       insurance_name: item.insurance_id
         ? insuranceById.get(item.insurance_id) ?? null
         : null,
@@ -387,6 +457,7 @@ export async function GET(req: NextRequest) {
         ? serviceById.get(item.service_id) ?? null
         : null,
     }));
+    const priceItemById = new Map(priceItems.map((pi) => [pi.id, pi]));
 
     // Auto-create pending charges for any completed appointments missing an active charge
     let rawCharges = (chargesRes.data ?? []) as Array<
@@ -498,8 +569,12 @@ export async function GET(req: NextRequest) {
       const openBalance =
         c.status === 'canceled' ? 0 : Math.max(expected - paid, 0);
 
+      const matchedPrice = c.price_item_id
+        ? priceItemById.get(c.price_item_id)
+        : undefined;
       return {
         ...c,
+        service_id: matchedPrice?.service_id ?? appt?.service_id ?? null,
         expected_amount_cents: expected,
         open_balance_cents: openBalance,
         patient_name: pat?.name ?? 'Paciente',
@@ -604,6 +679,7 @@ export async function GET(req: NextRequest) {
         professional_id: a.professional_id,
         professional_name:
           profById.get(a.professional_id)?.name ?? 'Profissional',
+        service_id: a.service_id ?? null,
         starts_at: a.starts_at,
         status: a.status,
       }));
@@ -619,6 +695,7 @@ export async function GET(req: NextRequest) {
       isAdmin: context.isAdmin,
       canManageFinance: canManage,
       canManageCatalog,
+      canManagePrices,
       currentUserId: session.user.id,
       currentUserName:
         currentUserProf?.name ||

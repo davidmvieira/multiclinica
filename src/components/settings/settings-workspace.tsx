@@ -6,6 +6,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Copy,
   Database,
@@ -32,7 +33,9 @@ import UnitModal from '@/components/settings/unit-modal';
 import UserModal from '@/components/settings/user-modal';
 import PlanSettingsPanel from '@/components/supabase/plan-settings-panel';
 import { ROLE_LABELS } from '@/lib/agenda/constants';
-import type { AgendaSpecialty, MemberRole } from '@/types/agenda';
+import { BILLING_ORIGIN_META } from '@/lib/financeiro/server';
+import type { AgendaService, AgendaSpecialty, MemberRole } from '@/types/agenda';
+import type { BillingOrigin } from '@/types/financeiro';
 import type {
   SettingsMember,
   SettingsPayload,
@@ -40,7 +43,7 @@ import type {
   SettingsUnit,
 } from '@/types/settings';
 
-type SettingsTab = 'users' | 'professionals' | 'units' | 'clinic';
+type SettingsTab = 'users' | 'professionals' | 'units' | 'services' | 'clinic';
 
 type ConfirmAction =
   | { type: 'remove_user'; member: SettingsMember }
@@ -99,8 +102,28 @@ export default function SettingsWorkspace() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [copiedSettingsSql, setCopiedSettingsSql] = useState(false);
   const [copiedSection6Sql, setCopiedSection6Sql] = useState(false);
+  const [copiedSection11Sql, setCopiedSection11Sql] = useState(false);
   const [newClinicName, setNewClinicName] = useState('');
   const [creatingClinic, setCreatingClinic] = useState(false);
+
+  // Tipos de Atendimento state
+  const [serviceSearch, setServiceSearch] = useState('');
+  const [serviceStatusFilter, setServiceStatusFilter] = useState<
+    'all' | 'active' | 'inactive'
+  >('active');
+  const [serviceFormOpen, setServiceFormOpen] = useState(false);
+  const [editingService, setEditingService] = useState<AgendaService | null>(
+    null
+  );
+  const [svcName, setSvcName] = useState('');
+  const [svcSpecialtyId, setSvcSpecialtyId] = useState('');
+  const [svcUnitId, setSvcUnitId] = useState('');
+  const [svcProfessionalId, setSvcProfessionalId] = useState('');
+  const [svcDuration, setSvcDuration] = useState(30);
+  const [svcBillingOrigin, setSvcBillingOrigin] =
+    useState<BillingOrigin>('particular_single');
+  const [svcPackageSessions, setSvcPackageSessions] = useState(10);
+  const [savingService, setSavingService] = useState(false);
 
   const loadSettings = useCallback(
     async (customNotice?: string) => {
@@ -243,6 +266,49 @@ export default function SettingsWorkspace() {
     });
   }, [payload?.units, unitSearch]);
 
+  const profMap = useMemo(() => {
+    const map = new Map<string, SettingsProfessional>();
+    for (const p of payload?.professionals ?? []) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [payload?.professionals]);
+
+  const hasScheduledProfessional = useMemo(
+    () => (payload?.professionals ?? []).some((p) => Boolean(p.schedule)),
+    [payload?.professionals]
+  );
+
+  const filteredServices = useMemo(() => {
+    const q = serviceSearch.trim().toLowerCase();
+    return (payload?.services ?? []).filter((s) => {
+      const isAct = s.is_active !== false;
+      if (serviceStatusFilter === 'active' && !isAct) return false;
+      if (serviceStatusFilter === 'inactive' && isAct) return false;
+      if (!q) return true;
+      const specName = s.specialty_id
+        ? specialtyMap.get(s.specialty_id)?.name ?? ''
+        : '';
+      const unitName = s.unit_id ? unitMap.get(s.unit_id)?.name ?? '' : '';
+      const profName = s.professional_id
+        ? profMap.get(s.professional_id)?.name ?? ''
+        : '';
+      return (
+        s.name.toLowerCase().includes(q) ||
+        specName.toLowerCase().includes(q) ||
+        unitName.toLowerCase().includes(q) ||
+        profName.toLowerCase().includes(q)
+      );
+    });
+  }, [
+    payload?.services,
+    profMap,
+    serviceSearch,
+    serviceStatusFilter,
+    specialtyMap,
+    unitMap,
+  ]);
+
   const activeProfCount = useMemo(
     () => (payload?.professionals ?? []).filter((p) => p.is_active).length,
     [payload?.professionals]
@@ -251,6 +317,11 @@ export default function SettingsWorkspace() {
   const activeUnitsCount = useMemo(
     () => (payload?.units ?? []).filter((u) => u.is_active).length,
     [payload?.units]
+  );
+
+  const activeServicesCount = useMemo(
+    () => (payload?.services ?? []).filter((s) => s.is_active !== false).length,
+    [payload?.services]
   );
 
   async function handleCopySettingsSql() {
@@ -282,6 +353,122 @@ export default function SettingsWorkspace() {
       setTimeout(() => setCopiedSection6Sql(false), 3000);
     } catch {
       setError('Não foi possível copiar o script SQL da Seção 6.');
+    }
+  }
+
+  async function handleCopySection11Sql() {
+    try {
+      const res = await fetch('/api/settings/sql?section=11');
+      const data = await res.json();
+      if (!res.ok || !data.sql) {
+        setError('Consulte a Seção 11 do arquivo sql.md no repositório.');
+        return;
+      }
+      await navigator.clipboard.writeText(data.sql);
+      setCopiedSection11Sql(true);
+      setTimeout(() => setCopiedSection11Sql(false), 3000);
+    } catch {
+      setError('Não foi possível copiar o script SQL da Seção 11.');
+    }
+  }
+
+  function openNewServiceForm() {
+    setEditingService(null);
+    setSvcName('');
+    setSvcSpecialtyId(payload?.specialties[0]?.id ?? '');
+    setSvcUnitId('');
+    setSvcProfessionalId('');
+    setSvcDuration(30);
+    setSvcBillingOrigin('particular_single');
+    setSvcPackageSessions(10);
+    setServiceFormOpen(true);
+  }
+
+  function openEditServiceForm(svc: AgendaService) {
+    setEditingService(svc);
+    setSvcName(svc.name);
+    setSvcSpecialtyId(svc.specialty_id ?? '');
+    setSvcUnitId(svc.unit_id ?? '');
+    setSvcProfessionalId(svc.professional_id ?? '');
+    setSvcDuration(svc.duration_minutes || 30);
+    setSvcBillingOrigin(svc.billing_origin ?? 'particular_single');
+    setSvcPackageSessions(svc.package_sessions_count ?? 10);
+    setServiceFormOpen(true);
+  }
+
+  async function handleSaveServiceType(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    if (svcName.trim().length < 2) {
+      setError('Informe o nome do tipo de atendimento.');
+      return;
+    }
+
+    setSavingService(true);
+    try {
+      const res = await fetch('/api/settings/service-types', {
+        method: editingService ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(editingService ? { id: editingService.id } : {}),
+          name: svcName.trim(),
+          specialtyId: svcSpecialtyId || null,
+          unitId: svcUnitId || null,
+          professionalId: svcProfessionalId || null,
+          durationMinutes: svcDuration,
+          billingOrigin: svcBillingOrigin,
+          packageSessionsCount:
+            svcBillingOrigin === 'particular_package' ? svcPackageSessions : 1,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? 'Não foi possível salvar o tipo de atendimento.');
+        return;
+      }
+      setServiceFormOpen(false);
+      setEditingService(null);
+      await loadSettings(
+        editingService
+          ? 'Tipo de atendimento atualizado.'
+          : 'Tipo de atendimento criado e liberado para agenda e financeiro.'
+      );
+    } catch {
+      setError('Falha de conexão ao salvar tipo de atendimento.');
+    } finally {
+      setSavingService(false);
+    }
+  }
+
+  async function handleToggleServiceStatus(svc: AgendaService) {
+    setTogglingId(svc.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const isCurrentlyActive = svc.is_active !== false;
+      const res = await fetch('/api/settings/service-types', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: svc.id,
+          isActive: !isCurrentlyActive,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? 'Não foi possível alterar a situação.');
+        return;
+      }
+      await loadSettings(
+        isCurrentlyActive
+          ? `${svc.name} foi desativado.`
+          : `${svc.name} foi reativado.`
+      );
+    } catch {
+      setError('Falha de conexão ao atualizar tipo de atendimento.');
+    } finally {
+      setTogglingId(null);
     }
   }
 
@@ -495,6 +682,14 @@ export default function SettingsWorkspace() {
     } else if (tab === 'units') {
       setEditingUnit(null);
       setUnitModalOpen(true);
+    } else if (tab === 'services') {
+      if (!hasScheduledProfessional) {
+        setTab('professionals');
+        setEditingProf(null);
+        setProfModalOpen(true);
+      } else {
+        openNewServiceForm();
+      }
     }
   }
 
@@ -592,7 +787,11 @@ export default function SettingsWorkspace() {
                 ? 'Cadastrar usuário'
                 : tab === 'professionals'
                   ? 'Novo profissional'
-                  : 'Nova unidade'}
+                  : tab === 'services'
+                    ? hasScheduledProfessional
+                      ? 'Novo tipo de atendimento'
+                      : 'Cadastrar profissional primeiro'
+                    : 'Nova unidade'}
             </button>
           )}
         </div>
@@ -698,6 +897,46 @@ export default function SettingsWorkspace() {
               <>
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                 Copiar SQL da Seção 5
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Optional Migration 11 notice */}
+      {isAdmin && payload?.serviceTypesMigrationPending && (
+        <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5 text-sm text-amber-950">
+            <Database
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+              aria-hidden="true"
+            />
+            <div>
+              <p className="font-semibold">
+                Atualização SQL recomendada (Seção 11 do sql.md)
+              </p>
+              <p className="mt-0.5 text-xs text-amber-900">
+                Execute a Seção 11 no Supabase para persistir durações por
+                unidade, especialidades por unidade, vínculos completos de Tipos
+                de Atendimento e valores por modalidade de pagamento.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleCopySection11Sql()}
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-50 whitespace-nowrap shrink-0"
+          >
+            {copiedSection11Sql ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                SQL copiado
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                Copiar SQL da Seção 11
               </>
             )}
           </button>
@@ -822,6 +1061,24 @@ export default function SettingsWorkspace() {
               <span>Unidades</span>
               <span className="font-mono text-xs text-slate-400 tabular-nums">
                 {payload?.units.length ?? 0}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'services'}
+              onClick={() => setTab('services')}
+              className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                tab === 'services'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ClipboardList className="h-4 w-4" aria-hidden="true" />
+              <span>Tipos de Atendimento</span>
+              <span className="font-mono text-xs text-slate-400 tabular-nums">
+                {activeServicesCount}
               </span>
             </button>
           </>
@@ -1186,7 +1443,25 @@ export default function SettingsWorkspace() {
                               : 'Sem unidade fixa'}
                           </td>
                           <td className="px-4 py-3 text-right font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
-                            {prof.schedule?.slot_duration_minutes ?? 60} min
+                            {(() => {
+                              const baseDur =
+                                prof.schedule?.slot_duration_minutes ?? 60;
+                              const unitDurEntries = profUnitIds
+                                .map((uid) => ({
+                                  unitName: unitMap.get(uid)?.name,
+                                  min: prof.unit_durations?.[uid] ?? baseDur,
+                                }))
+                                .filter((e) => e.unitName);
+                              const distinctMins = Array.from(
+                                new Set(unitDurEntries.map((e) => e.min))
+                              );
+                              if (distinctMins.length > 1) {
+                                return distinctMins
+                                  .map((m) => `${m}m`)
+                                  .join(' / ');
+                              }
+                              return `${distinctMins[0] ?? baseDur} min`;
+                            })()}
                           </td>
                           <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
                             {linkedMember
@@ -1403,6 +1678,435 @@ export default function SettingsWorkspace() {
                   </tbody>
                 </table>
               </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB 3B: TIPOS DE ATENDIMENTO */}
+        {tab === 'services' && isAdmin && (
+          <section className="space-y-4">
+            {!hasScheduledProfessional ? (
+              <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
+                <Stethoscope
+                  className="mx-auto h-8 w-8 text-slate-300"
+                  aria-hidden="true"
+                />
+                <h2 className="mt-3 text-base font-semibold text-slate-900">
+                  Cadastre primeiro um profissional com agenda
+                </h2>
+                <p className="mx-auto mt-1 max-w-lg text-sm text-slate-500">
+                  Os tipos de atendimento (como Avaliação Tipo A de 15 min, Avaliação Tipo B de 30 min ou Sessão de Pilates de 50 min) são habilitados assim que houver pelo menos um profissional com agenda ativa.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('professionals');
+                    setEditingProf(null);
+                    setProfModalOpen(true);
+                  }}
+                  className="mt-4 inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Cadastrar profissional com agenda
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="relative flex-1 sm:max-w-sm">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={serviceSearch}
+                      onChange={(e) => setServiceSearch(e.target.value)}
+                      placeholder="Buscar por nome, especialidade ou unidade..."
+                      aria-label="Buscar tipos de atendimento"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Filtrar tipos de atendimento"
+                      value={serviceStatusFilter}
+                      onChange={(e) =>
+                        setServiceStatusFilter(
+                          e.target.value as 'all' | 'active' | 'inactive'
+                        )
+                      }
+                      className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-emerald-600"
+                    >
+                      <option value="active">Somente ativos</option>
+                      <option value="all">Todos</option>
+                      <option value="inactive">Somente inativos</option>
+                    </select>
+
+                    <Link
+                      href="/financeiro"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      Configurar valores no Financeiro
+                    </Link>
+                  </div>
+                </div>
+
+                {serviceFormOpen && (
+                  <form
+                    onSubmit={handleSaveServiceType}
+                    className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50/40 p-5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900">
+                          {editingService
+                            ? `Editar tipo: ${editingService.name}`
+                            : 'Novo tipo de atendimento'}
+                        </h2>
+                        <p className="text-xs text-slate-600">
+                          Ficará automaticamente disponível na Agenda e para precificação por modalidade no Financeiro.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setServiceFormOpen(false);
+                          setEditingService(null);
+                        }}
+                        className="cursor-pointer text-xs font-semibold text-slate-600 hover:text-slate-900"
+                      >
+                        Fechar
+                      </button>
+                    </div>
+
+                    <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="sm:col-span-2">
+                        <label
+                          htmlFor="svc-name"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
+                          Nome do atendimento *
+                        </label>
+                        <input
+                          id="svc-name"
+                          type="text"
+                          required
+                          maxLength={120}
+                          value={svcName}
+                          onChange={(e) => setSvcName(e.target.value)}
+                          placeholder="Ex.: Avaliação Tipo A, Sessão Pilates..."
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="svc-specialty"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
+                          Especialidade
+                        </label>
+                        <select
+                          id="svc-specialty"
+                          value={svcSpecialtyId}
+                          onChange={(e) => setSvcSpecialtyId(e.target.value)}
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
+                        >
+                          <option value="">Todas / Geral</option>
+                          {(payload?.specialties ?? []).map((sp) => (
+                            <option key={sp.id} value={sp.id}>
+                              {sp.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="svc-duration"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
+                          Duração (minutos) *
+                        </label>
+                        <div className="mt-1 flex gap-1.5">
+                          <input
+                            id="svc-duration"
+                            type="number"
+                            min={10}
+                            max={240}
+                            required
+                            value={svcDuration}
+                            onChange={(e) =>
+                              setSvcDuration(
+                                Math.max(
+                                  10,
+                                  Math.min(240, Number(e.target.value) || 30)
+                                )
+                              )
+                            }
+                            className="h-10 w-24 rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                          />
+                          <div className="flex flex-wrap gap-1">
+                            {[15, 30, 50, 60].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setSvcDuration(preset)}
+                                className={`h-10 cursor-pointer rounded-md border px-2 font-mono text-xs tabular-nums transition ${
+                                  svcDuration === preset
+                                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                {preset}m
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="svc-unit"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
+                          Unidade
+                        </label>
+                        <select
+                          id="svc-unit"
+                          value={svcUnitId}
+                          onChange={(e) => setSvcUnitId(e.target.value)}
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
+                        >
+                          <option value="">Todas as unidades</option>
+                          {(payload?.units ?? []).map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="svc-prof"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
+                          Profissional
+                        </label>
+                        <select
+                          id="svc-prof"
+                          value={svcProfessionalId}
+                          onChange={(e) => setSvcProfessionalId(e.target.value)}
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
+                        >
+                          <option value="">Todos os profissionais</option>
+                          {(payload?.professionals ?? []).map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="svc-origin"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
+                          Cobrança padrão
+                        </label>
+                        <select
+                          id="svc-origin"
+                          value={svcBillingOrigin}
+                          onChange={(e) =>
+                            setSvcBillingOrigin(e.target.value as BillingOrigin)
+                          }
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
+                        >
+                          <option value="particular_single">
+                            Particular (Sessão Avulsa)
+                          </option>
+                          <option value="particular_package">
+                            Particular (Pacote)
+                          </option>
+                          <option value="insurance">Convênio</option>
+                        </select>
+                      </div>
+
+                      {svcBillingOrigin === 'particular_package' && (
+                        <div>
+                          <label
+                            htmlFor="svc-pkg-sessions"
+                            className="block text-xs font-semibold text-slate-700"
+                          >
+                            Sessões no pacote
+                          </label>
+                          <input
+                            id="svc-pkg-sessions"
+                            type="number"
+                            min={1}
+                            max={200}
+                            value={svcPackageSessions}
+                            onChange={(e) =>
+                              setSvcPackageSessions(
+                                Math.max(
+                                  1,
+                                  Math.min(200, Number(e.target.value) || 1)
+                                )
+                              )
+                            }
+                            className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setServiceFormOpen(false);
+                          setEditingService(null);
+                        }}
+                        className="h-9 cursor-pointer rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingService}
+                        className="h-9 cursor-pointer rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                      >
+                        {savingService
+                          ? 'Salvando...'
+                          : editingService
+                            ? 'Salvar alterações'
+                            : 'Criar tipo de atendimento'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {filteredServices.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
+                    <ClipboardList
+                      className="mx-auto h-8 w-8 text-slate-300"
+                      aria-hidden="true"
+                    />
+                    <h2 className="mt-3 text-base font-semibold text-slate-900">
+                      Nenhum tipo de atendimento encontrado
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-500">
+                      Crie tipos como Avaliação Tipo A (15 min), Tipo B (30 min) ou Pilates (50 min) para usar na Agenda e no Financeiro.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={openNewServiceForm}
+                      className="mt-4 inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      Novo tipo de atendimento
+                    </button>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                    <table className="w-full border-collapse text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                          <th className="px-4 py-3">Tipo de Atendimento</th>
+                          <th className="px-4 py-3">Especialidade</th>
+                          <th className="px-4 py-3">Unidade / Profissional</th>
+                          <th className="px-4 py-3 text-right">Duração</th>
+                          <th className="px-4 py-3">Cobrança padrão</th>
+                          <th className="px-4 py-3">Situação</th>
+                          <th className="px-4 py-3 text-right">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredServices.map((svc) => {
+                          const specName = svc.specialty_id
+                            ? specialtyMap.get(svc.specialty_id)?.name
+                            : null;
+                          const unitName = svc.unit_id
+                            ? unitMap.get(svc.unit_id)?.name
+                            : null;
+                          const profName = svc.professional_id
+                            ? profMap.get(svc.professional_id)?.name
+                            : null;
+                          const isAct = svc.is_active !== false;
+                          const originKey =
+                            svc.billing_origin ?? 'particular_single';
+
+                          return (
+                            <tr
+                              key={svc.id}
+                              className="transition-colors hover:bg-slate-50/70"
+                            >
+                              <td className="px-4 py-3 font-semibold text-slate-900">
+                                {svc.name}
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-600">
+                                {specName || 'Todas / Geral'}
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-600">
+                                {unitName || 'Todas as unidades'}
+                                {profName ? ` · ${profName}` : ''}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-slate-800 tabular-nums whitespace-nowrap">
+                                {svc.duration_minutes} min
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
+                                {BILLING_ORIGIN_META[originKey].shortLabel}
+                                {originKey === 'particular_package' &&
+                                svc.package_sessions_count
+                                  ? ` (${svc.package_sessions_count}x)`
+                                  : ''}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <span
+                                  className={`text-xs font-medium ${
+                                    isAct ? 'text-emerald-700' : 'text-slate-500'
+                                  }`}
+                                >
+                                  {isAct ? 'Ativo' : 'Inativo'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditServiceForm(svc)}
+                                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                  >
+                                    <Pencil
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                    Editar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={togglingId === svc.id}
+                                    onClick={() =>
+                                      void handleToggleServiceStatus(svc)
+                                    }
+                                    className="inline-flex h-8 cursor-pointer items-center rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                  >
+                                    {isAct ? 'Desativar' : 'Reativar'}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
             )}
           </section>
         )}

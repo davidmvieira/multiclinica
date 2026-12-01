@@ -9,7 +9,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import {
   PAYMENT_METHOD_META,
@@ -20,6 +20,7 @@ import type {
   FinancialChargeRecord,
   FinancialPaymentRecord,
   FinancialPaymentSettings,
+  FinancialPriceItem,
   PaymentMethod,
 } from '@/types/financeiro';
 
@@ -36,6 +37,7 @@ export type PaymentModalMode =
 interface PaymentModalProps {
   mode: PaymentModalMode;
   paymentSettings: FinancialPaymentSettings;
+  priceItems?: FinancialPriceItem[];
   onClose: () => void;
   onSaved: (message: string) => Promise<void>;
 }
@@ -55,27 +57,74 @@ function getTodayYmd(): string {
 export default function PaymentModal({
   mode,
   paymentSettings,
+  priceItems = [],
   onClose,
   onSaved,
 }: PaymentModalProps) {
   const charge = mode.charge;
   const acceptedMethods = paymentSettings.accepted_methods;
 
+  const linkedPriceItem = useMemo(() => {
+    if (charge.price_item_id) {
+      const exact = priceItems.find((p) => p.id === charge.price_item_id);
+      if (exact) return exact;
+    }
+    if (charge.service_id) {
+      return (
+        priceItems.find(
+          (p) =>
+            p.service_id === charge.service_id &&
+            p.billing_origin === charge.billing_origin &&
+            p.is_active
+        ) ??
+        priceItems.find(
+          (p) => p.service_id === charge.service_id && p.is_active
+        ) ??
+        null
+      );
+    }
+    return null;
+  }, [
+    charge.billing_origin,
+    charge.price_item_id,
+    charge.service_id,
+    priceItems,
+  ]);
+
+  const methodPricesCents = useMemo(
+    () => linkedPriceItem?.method_prices_cents ?? {},
+    [linkedPriceItem]
+  );
+
+  const initialMethod: PaymentMethod = acceptedMethods[0] ?? 'pix';
+  const initialMethodOverride =
+    charge.paid_amount_cents === 0 ? methodPricesCents[initialMethod] : undefined;
+
+  const startingNominalCents =
+    initialMethodOverride !== undefined
+      ? initialMethodOverride
+      : charge.nominal_amount_cents > 0
+        ? charge.nominal_amount_cents
+        : linkedPriceItem?.nominal_amount_cents ?? 18000;
+
+  const startingOpenCents =
+    initialMethodOverride !== undefined
+      ? Math.max(initialMethodOverride - charge.discount_amount_cents, 0)
+      : charge.open_balance_cents > 0
+        ? charge.open_balance_cents
+        : startingNominalCents;
+
   // Settle state
   const [initialNominalText, setInitialNominalText] = useState(
-    charge.nominal_amount_cents > 0
-      ? centsToInput(charge.nominal_amount_cents)
-      : '180,00'
+    centsToInput(startingNominalCents)
   );
   const [amountText, setAmountText] = useState(
-    charge.open_balance_cents > 0
-      ? centsToInput(charge.open_balance_cents)
-      : '180,00'
+    centsToInput(startingOpenCents)
   );
+  const [amountManuallyEdited, setAmountManuallyEdited] = useState(false);
   const [paidAt, setPaidAt] = useState(getTodayYmd());
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
-    acceptedMethods[0] ?? 'pix'
-  );
+  const [paymentMethod, setPaymentMethod] =
+    useState<PaymentMethod>(initialMethod);
   const [notes, setNotes] = useState('');
   const [emitInvoice, setEmitInvoice] = useState(
     charge.emit_invoice || paymentSettings.default_emit_invoice
@@ -105,6 +154,40 @@ export default function PaymentModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const selectedMethodNominal =
+    charge.paid_amount_cents === 0 ? methodPricesCents[paymentMethod] : undefined;
+
+  function handleSelectPaymentMethod(nextMethod: PaymentMethod) {
+    setPaymentMethod(nextMethod);
+    if (charge.paid_amount_cents !== 0) return;
+
+    const methodCents = methodPricesCents[nextMethod];
+    const baseNominal =
+      charge.nominal_amount_cents > 0
+        ? charge.nominal_amount_cents
+        : linkedPriceItem?.nominal_amount_cents;
+
+    if (charge.nominal_amount_cents === 0 && methodCents !== undefined) {
+      setInitialNominalText(centsToInput(methodCents));
+    } else if (
+      charge.nominal_amount_cents === 0 &&
+      baseNominal !== undefined
+    ) {
+      setInitialNominalText(centsToInput(baseNominal));
+    }
+
+    if (!amountManuallyEdited) {
+      if (methodCents !== undefined) {
+        const nextNet = Math.max(methodCents - charge.discount_amount_cents, 0);
+        setAmountText(centsToInput(nextNet));
+      } else if (charge.open_balance_cents > 0) {
+        setAmountText(centsToInput(charge.open_balance_cents));
+      } else if (baseNominal !== undefined) {
+        setAmountText(centsToInput(baseNominal));
+      }
+    }
+  }
+
   async function handleSettleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -132,6 +215,14 @@ export default function PaymentModal({
       return;
     }
 
+    const adjustedNominalCents =
+      charge.paid_amount_cents === 0 &&
+      charge.nominal_amount_cents > 0 &&
+      selectedMethodNominal !== undefined &&
+      selectedMethodNominal !== charge.nominal_amount_cents
+        ? selectedMethodNominal
+        : undefined;
+
     setSubmitting(true);
     try {
       const res = await fetch('/api/financeiro/payments', {
@@ -141,6 +232,7 @@ export default function PaymentModal({
           chargeId: charge.id,
           amountCents: parsedAmount,
           initialNominalCents: parsedInitNominal,
+          adjustedNominalCents,
           paidAt,
           paymentMethod,
           notes: notes.trim() || null,
@@ -462,7 +554,10 @@ export default function PaymentModal({
                   type="text"
                   required
                   value={amountText}
-                  onChange={(e) => setAmountText(e.target.value)}
+                  onChange={(e) => {
+                    setAmountManuallyEdited(true);
+                    setAmountText(e.target.value);
+                  }}
                   className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm font-bold tabular-nums text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
                 />
               </div>
@@ -492,18 +587,24 @@ export default function PaymentModal({
               <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {acceptedMethods.map((method) => {
                   const selected = paymentMethod === method;
+                  const methodPrice = methodPricesCents[method];
                   return (
                     <button
                       key={method}
                       type="button"
-                      onClick={() => setPaymentMethod(method)}
-                      className={`h-9 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 text-xs font-semibold transition ${
+                      onClick={() => handleSelectPaymentMethod(method)}
+                      className={`flex min-h-9 cursor-pointer items-center justify-between gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
                         selected
                           ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      {PAYMENT_METHOD_META[method].shortLabel}
+                      <span>{PAYMENT_METHOD_META[method].shortLabel}</span>
+                      {methodPrice !== undefined && (
+                        <span className="font-mono text-[11px] tabular-nums opacity-85">
+                          {formatBrlFromCents(methodPrice)}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

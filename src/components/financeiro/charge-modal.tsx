@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 
 import {
   BILLING_ORIGIN_META,
+  PAYMENT_METHOD_META,
   formatBrlFromCents,
   parseCurrencyToCents,
 } from '@/lib/financeiro/server';
@@ -13,14 +14,17 @@ import type {
   FinanceOptionAppointment,
   FinanceOptionPatient,
   FinanceOptionProfessional,
+  FinanceOptionService,
   FinancialInsurance,
   FinancialPaymentSettings,
   FinancialPriceItem,
+  PaymentMethod,
 } from '@/types/financeiro';
 
 interface ChargeModalProps {
   patients: FinanceOptionPatient[];
   professionals: FinanceOptionProfessional[];
+  services: FinanceOptionService[];
   insurances: FinancialInsurance[];
   priceItems: FinancialPriceItem[];
   availableAppointments: FinanceOptionAppointment[];
@@ -45,6 +49,7 @@ function getTodayYmd(): string {
 export default function ChargeModal({
   patients,
   professionals,
+  services,
   insurances,
   priceItems,
   availableAppointments,
@@ -61,6 +66,10 @@ export default function ChargeModal({
     () => priceItems.filter((p) => p.is_active),
     [priceItems]
   );
+  const activeServices = useMemo(
+    () => services.filter((s) => s.is_active !== false),
+    [services]
+  );
 
   const [patientId, setPatientId] = useState(
     defaultPatientId || patients[0]?.id || ''
@@ -69,6 +78,7 @@ export default function ChargeModal({
   const [professionalId, setProfessionalId] = useState(
     professionals[0]?.id || ''
   );
+  const [serviceId, setServiceId] = useState('');
   const [billingOrigin, setBillingOrigin] =
     useState<BillingOrigin>('particular_single');
   const [priceItemId, setPriceItemId] = useState('');
@@ -94,9 +104,67 @@ export default function ChargeModal({
   );
 
   const originPrices = useMemo(
-    () => activePrices.filter((p) => p.billing_origin === billingOrigin),
-    [activePrices, billingOrigin]
+    () =>
+      activePrices.filter(
+        (p) =>
+          p.billing_origin === billingOrigin &&
+          (!serviceId || !p.service_id || p.service_id === serviceId)
+      ),
+    [activePrices, billingOrigin, serviceId]
   );
+
+  const selectedPriceItem = useMemo(
+    () => activePrices.find((p) => p.id === priceItemId) ?? null,
+    [activePrices, priceItemId]
+  );
+
+  function applyPriceItem(item: FinancialPriceItem) {
+    setPriceItemId(item.id);
+    setBillingOrigin(item.billing_origin);
+    setDescription(item.name);
+    setNominalText(centsToInput(item.nominal_amount_cents));
+    setCopayText(centsToInput(item.copay_amount_cents));
+    if (item.billing_origin === 'particular_package') {
+      setPackageSessionsCount(item.package_sessions_count || 10);
+    }
+    if (item.billing_origin === 'insurance' && item.insurance_id) {
+      setInsuranceId(item.insurance_id);
+    }
+  }
+
+  function handleSelectService(nextServiceId: string) {
+    setServiceId(nextServiceId);
+    if (!nextServiceId) {
+      setPriceItemId('');
+      return;
+    }
+    const svc = activeServices.find((s) => s.id === nextServiceId);
+    const matchingPrices = activePrices.filter(
+      (p) => p.service_id === nextServiceId
+    );
+    const preferredPrice =
+      matchingPrices.find((p) => p.billing_origin === billingOrigin) ??
+      matchingPrices[0];
+
+    if (preferredPrice) {
+      applyPriceItem(preferredPrice);
+      return;
+    }
+
+    setPriceItemId('');
+    if (svc) {
+      setDescription(svc.name);
+      if (svc.billing_origin) {
+        setBillingOrigin(svc.billing_origin);
+      }
+      if (
+        svc.billing_origin === 'particular_package' &&
+        svc.package_sessions_count
+      ) {
+        setPackageSessionsCount(svc.package_sessions_count);
+      }
+    }
+  }
 
   function handleSelectAppointment(nextApptId: string) {
     setAppointmentId(nextApptId);
@@ -108,25 +176,42 @@ export default function ChargeModal({
         setServiceDate(ymd);
         setDueDate(ymd);
       }
+      if (appt.service_id) {
+        handleSelectService(appt.service_id);
+      }
     }
   }
 
   function handleSelectOrigin(nextOrigin: BillingOrigin) {
     setBillingOrigin(nextOrigin);
+    if (serviceId) {
+      const matched = activePrices.find(
+        (p) => p.service_id === serviceId && p.billing_origin === nextOrigin
+      );
+      if (matched) {
+        applyPriceItem(matched);
+        return;
+      }
+    }
     setPriceItemId('');
+    const svc = activeServices.find((s) => s.id === serviceId);
     if (nextOrigin === 'particular_package') {
-      setDescription(`Pacote de ${packageSessionsCount} sessões`);
+      setDescription(
+        svc ? `${svc.name} (${packageSessionsCount}x)` : `Pacote de ${packageSessionsCount} sessões`
+      );
     } else if (nextOrigin === 'insurance') {
       const ins = activeInsurances.find((i) => i.id === insuranceId);
       if (ins) {
         setNominalText(centsToInput(ins.default_guide_amount_cents));
         setCopayText(centsToInput(ins.default_copay_amount_cents));
-        setDescription(`Atendimento Convênio — ${ins.name}`);
+        setDescription(
+          svc ? `${svc.name} — ${ins.name}` : `Atendimento Convênio — ${ins.name}`
+        );
       } else {
-        setDescription('Atendimento via Convênio');
+        setDescription(svc ? svc.name : 'Atendimento via Convênio');
       }
     } else {
-      setDescription('Sessão de Fisioterapia');
+      setDescription(svc ? svc.name : 'Sessão de Fisioterapia');
     }
   }
 
@@ -134,15 +219,7 @@ export default function ChargeModal({
     setPriceItemId(nextId);
     const item = activePrices.find((p) => p.id === nextId);
     if (!item) return;
-    setDescription(item.name);
-    setNominalText(centsToInput(item.nominal_amount_cents));
-    setCopayText(centsToInput(item.copay_amount_cents));
-    if (item.billing_origin === 'particular_package') {
-      setPackageSessionsCount(item.package_sessions_count || 10);
-    }
-    if (item.billing_origin === 'insurance' && item.insurance_id) {
-      setInsuranceId(item.insurance_id);
-    }
+    applyPriceItem(item);
   }
 
   function handleSelectInsurance(nextInsId: string) {
@@ -345,6 +422,38 @@ export default function ChargeModal({
             </div>
           )}
 
+          {activeServices.length > 0 && (
+            <div>
+              <label
+                htmlFor="charge-service-type"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Tipo de Atendimento (Configurações)
+              </label>
+              <select
+                id="charge-service-type"
+                value={serviceId}
+                onChange={(e) => handleSelectService(e.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+              >
+                <option value="">Selecionar tipo configurado (opcional)</option>
+                {activeServices.map((svc) => {
+                  const basePrice = activePrices.find(
+                    (p) => p.service_id === svc.id
+                  );
+                  return (
+                    <option key={svc.id} value={svc.id}>
+                      {svc.name} ({svc.duration_minutes} min)
+                      {basePrice
+                        ? ` — ${formatBrlFromCents(basePrice.nominal_amount_cents)}`
+                        : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
+
           <div>
             <span className="block text-xs font-semibold text-slate-700">
               Tipo de origem de pagamento *
@@ -387,7 +496,7 @@ export default function ChargeModal({
                 htmlFor="charge-price-preset"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Puxar da Tabela de Preços (opcional)
+                Puxar da Tabela de Valores (opcional)
               </label>
               <select
                 id="charge-price-preset"
@@ -399,11 +508,34 @@ export default function ChargeModal({
                 {originPrices.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name} — {formatBrlFromCents(item.nominal_amount_cents)}
+                    {item.insurance_name ? ` (${item.insurance_name})` : ''}
                   </option>
                 ))}
               </select>
             </div>
           )}
+
+          {selectedPriceItem?.method_prices_cents &&
+            Object.keys(selectedPriceItem.method_prices_cents).length > 0 && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                <span className="font-semibold text-slate-800">
+                  Valores configurados por modalidade na baixa:
+                </span>{' '}
+                <span className="font-mono tabular-nums">
+                  {(
+                    Object.entries(selectedPriceItem.method_prices_cents) as [
+                      PaymentMethod,
+                      number,
+                    ][]
+                  )
+                    .map(
+                      ([method, cents]) =>
+                        `${PAYMENT_METHOD_META[method].shortLabel} ${formatBrlFromCents(cents)}`
+                    )
+                    .join(' · ')}
+                </span>
+              </div>
+            )}
 
           {billingOrigin === 'insurance' && (
             <div className="grid grid-cols-1 gap-3.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-3">

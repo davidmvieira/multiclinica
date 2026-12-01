@@ -17,6 +17,7 @@ import {
 } from '@/lib/supabase/server';
 import type {
   AgendaSchedule,
+  AgendaService,
   AgendaSpecialty,
   MemberRole,
 } from '@/types/agenda';
@@ -105,10 +106,12 @@ export async function GET(req: NextRequest) {
         hasServiceRole: hasSupabaseServiceRoleKey(),
         needsBootstrap: true,
         settingsMigrationPending: false,
+        serviceTypesMigrationPending: false,
         members: [],
         units: [],
         professionals: [],
         specialties: [],
+        services: [],
         patientCount: 0,
         planLimits,
       });
@@ -137,10 +140,12 @@ export async function GET(req: NextRequest) {
         hasServiceRole: false,
         needsBootstrap: false,
         settingsMigrationPending: false,
+        serviceTypesMigrationPending: false,
         members: [],
         units: [],
         professionals: [],
         specialties: [],
+        services: [],
         patientCount: 0,
         planLimits,
       });
@@ -244,38 +249,109 @@ export async function GET(req: NextRequest) {
       }));
     }
 
-    const [specsRes, profSpecsRes, profUnitsRes, schedulesRes, patientsCountRes] =
-      await Promise.all([
-        supabase
-          .from('specialties')
-          .select('id, organization_id, name, color')
-          .eq('organization_id', orgId)
-          .order('name', { ascending: true }),
-        supabase
-          .from('professional_specialties')
-          .select('professional_id, specialty_id'),
-        supabase
-          .from('professional_units')
-          .select('professional_id, unit_id'),
-        supabase
-          .from('schedules')
-          .select(
-            'id, organization_id, unit_id, professional_id, name, slot_duration_minutes, min_advance_minutes, allow_overbooking, is_active'
-          )
-          .eq('organization_id', orgId),
-        supabase
-          .from('patients')
-          .select('id', { count: 'exact', head: true })
-          .eq('organization_id', orgId),
-      ]);
+    let serviceTypesMigrationPending = false;
+
+    const [
+      specsRes,
+      profSpecsExtRes,
+      profUnitsExtRes,
+      schedulesRes,
+      servicesExtRes,
+      patientsCountRes,
+    ] = await Promise.all([
+      supabase
+        .from('specialties')
+        .select('id, organization_id, name, color')
+        .eq('organization_id', orgId)
+        .order('name', { ascending: true }),
+      supabase
+        .from('professional_specialties')
+        .select('professional_id, specialty_id, unit_ids'),
+      supabase
+        .from('professional_units')
+        .select('professional_id, unit_id, default_duration_minutes'),
+      supabase
+        .from('schedules')
+        .select(
+          'id, organization_id, unit_id, professional_id, name, slot_duration_minutes, min_advance_minutes, allow_overbooking, is_active'
+        )
+        .eq('organization_id', orgId),
+      supabase
+        .from('services')
+        .select(
+          'id, organization_id, specialty_id, unit_id, professional_id, billing_origin, package_sessions_count, name, duration_minutes, is_active'
+        )
+        .eq('organization_id', orgId)
+        .order('name', { ascending: true }),
+      supabase
+        .from('patients')
+        .select('id', { count: 'exact', head: true })
+        .eq('organization_id', orgId),
+    ]);
+
+    let profSpecsRows = (profSpecsExtRes.data ?? []) as Array<{
+      professional_id: string;
+      specialty_id: string;
+      unit_ids?: string[] | null;
+    }>;
+    let profSpecsError = profSpecsExtRes.error;
+    if (profSpecsError && profSpecsError.code === '42703') {
+      serviceTypesMigrationPending = true;
+      const fallback = await supabase
+        .from('professional_specialties')
+        .select('professional_id, specialty_id');
+      profSpecsError = fallback.error;
+      profSpecsRows = (fallback.data ?? []).map((row) => ({
+        ...row,
+        unit_ids: null,
+      }));
+    }
+
+    let profUnitsRows = (profUnitsExtRes.data ?? []) as Array<{
+      professional_id: string;
+      unit_id: string;
+      default_duration_minutes?: number | null;
+    }>;
+    let profUnitsError = profUnitsExtRes.error;
+    if (profUnitsError && profUnitsError.code === '42703') {
+      serviceTypesMigrationPending = true;
+      const fallback = await supabase
+        .from('professional_units')
+        .select('professional_id, unit_id');
+      profUnitsError = fallback.error;
+      profUnitsRows = (fallback.data ?? []).map((row) => ({
+        ...row,
+        default_duration_minutes: null,
+      }));
+    }
+
+    let servicesRows = (servicesExtRes.data ?? []) as AgendaService[];
+    let servicesError = servicesExtRes.error;
+    if (servicesError && servicesError.code === '42703') {
+      serviceTypesMigrationPending = true;
+      const fallback = await supabase
+        .from('services')
+        .select('id, organization_id, specialty_id, name, duration_minutes, is_active')
+        .eq('organization_id', orgId)
+        .order('name', { ascending: true });
+      servicesError = fallback.error;
+      servicesRows = ((fallback.data ?? []) as AgendaService[]).map((s) => ({
+        ...s,
+        unit_id: null,
+        professional_id: null,
+        billing_origin: 'particular_single',
+        package_sessions_count: 1,
+      }));
+    }
 
     const firstErr =
       membersError ||
       unitsError ||
       profsError ||
       specsRes.error ||
-      profSpecsRes.error ||
-      schedulesRes.error;
+      profSpecsError ||
+      schedulesRes.error ||
+      servicesError;
 
     if (firstErr) {
       if (isMissingAgendaTableError(firstErr)) {
@@ -293,24 +369,38 @@ export async function GET(req: NextRequest) {
     }
 
     const specsByProf = new Map<string, string[]>();
-    for (const link of (profSpecsRes.data ?? []) as {
-      professional_id: string;
-      specialty_id: string;
-    }[]) {
+    const specUnitsByProf = new Map<string, Record<string, string[]>>();
+    for (const link of profSpecsRows) {
       const list = specsByProf.get(link.professional_id) ?? [];
       list.push(link.specialty_id);
       specsByProf.set(link.professional_id, list);
+
+      if (Array.isArray(link.unit_ids) && link.unit_ids.length > 0) {
+        const current = specUnitsByProf.get(link.professional_id) ?? {};
+        current[link.specialty_id] = link.unit_ids.filter(
+          (u): u is string => typeof u === 'string'
+        );
+        specUnitsByProf.set(link.professional_id, current);
+      }
     }
 
     const unitsByProf = new Map<string, string[]>();
-    if (!profUnitsRes.error) {
-      for (const link of (profUnitsRes.data ?? []) as {
-        professional_id: string;
-        unit_id: string;
-      }[]) {
+    const unitDurationsByProf = new Map<string, Record<string, number>>();
+    if (!profUnitsError) {
+      for (const link of profUnitsRows) {
         const list = unitsByProf.get(link.professional_id) ?? [];
         list.push(link.unit_id);
         unitsByProf.set(link.professional_id, list);
+
+        if (
+          typeof link.default_duration_minutes === 'number' &&
+          link.default_duration_minutes >= 10 &&
+          link.default_duration_minutes <= 240
+        ) {
+          const durations = unitDurationsByProf.get(link.professional_id) ?? {};
+          durations[link.unit_id] = link.default_duration_minutes;
+          unitDurationsByProf.set(link.professional_id, durations);
+        }
       }
     }
 
@@ -334,6 +424,8 @@ export async function GET(req: NextRequest) {
         organization_id: String(prof.organization_id),
         unit_id: primaryUnitId,
         unit_ids: unitIds,
+        unit_durations: unitDurationsByProf.get(profId) ?? {},
+        specialty_units: specUnitsByProf.get(profId) ?? {},
         user_id: (prof.user_id as string | null) ?? null,
         name: String(prof.name ?? ''),
         email: (prof.email as string | null) ?? null,
@@ -387,10 +479,12 @@ export async function GET(req: NextRequest) {
       hasServiceRole: hasSupabaseServiceRoleKey(),
       needsBootstrap: false,
       settingsMigrationPending,
+      serviceTypesMigrationPending,
       members,
       units: unitsRows as unknown as SettingsUnit[],
       professionals,
       specialties: (specsRes.data ?? []) as AgendaSpecialty[],
+      services: servicesRows,
       patientCount: patientsCountRes.count ?? 0,
       planLimits,
     });

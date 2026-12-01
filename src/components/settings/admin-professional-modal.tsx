@@ -61,9 +61,17 @@ export default function AdminProfessionalModal({
     professional?.specialty_ids ??
       (specialties[0]?.id ? [specialties[0].id] : [])
   );
+const DURATION_PRESETS = [15, 20, 30, 40, 45, 50, 60, 90, 120];
+
   const [slotDurationMinutes, setSlotDurationMinutes] = useState(
     professional?.schedule?.slot_duration_minutes ?? 60
   );
+  const [unitDurations, setUnitDurations] = useState<Record<string, number>>(
+    professional?.unit_durations ?? {}
+  );
+  const [specialtyUnits, setSpecialtyUnits] = useState<
+    Record<string, string[]>
+  >(professional?.specialty_units ?? {});
   const [isActive, setIsActive] = useState(professional?.is_active ?? true);
 
   const [newSpecName, setNewSpecName] = useState('');
@@ -80,10 +88,29 @@ export default function AdminProfessionalModal({
     );
   }
 
+  function toggleSpecialtyUnit(specId: string, uId: string) {
+    setSpecialtyUnits((prev) => {
+      const current =
+        prev[specId] && prev[specId].length > 0 ? prev[specId] : [...unitIds];
+      const exists = current.includes(uId);
+      const next = exists
+        ? current.filter((x) => x !== uId)
+        : [...current, uId];
+      // Prevent unchecking all units; keep at least 1
+      if (next.length === 0) return prev;
+      return { ...prev, [specId]: next };
+    });
+  }
+
   function toggleUnit(id: string) {
-    setUnitIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    setUnitIds((prev) => {
+      const removing = prev.includes(id);
+      const next = removing ? prev.filter((item) => item !== id) : [...prev, id];
+      if (!removing && unitDurations[id] === undefined) {
+        setUnitDurations((dPrev) => ({ ...dPrev, [id]: slotDurationMinutes }));
+      }
+      return next;
+    });
   }
 
   async function handleQuickAddSpecialty() {
@@ -131,6 +158,24 @@ export default function AdminProfessionalModal({
       return;
     }
 
+    const cleanedUnitDurations: Record<string, number> = {};
+    for (const uid of unitIds) {
+      cleanedUnitDurations[uid] = unitDurations[uid] ?? slotDurationMinutes;
+    }
+
+    const cleanedSpecialtyUnits: Record<string, string[]> = {};
+    for (const spId of specialtyIds) {
+      const rawList = specialtyUnits[spId];
+      const valid = Array.isArray(rawList)
+        ? rawList.filter((uid) => unitIds.includes(uid))
+        : [];
+      if (valid.length > 0 && valid.length < unitIds.length) {
+        cleanedSpecialtyUnits[spId] = valid;
+      } else if (unitIds.length > 0) {
+        cleanedSpecialtyUnits[spId] = [...unitIds];
+      }
+    }
+
     setSubmitting(true);
     try {
       const res = await fetch('/api/agenda/professionals', {
@@ -147,8 +192,10 @@ export default function AdminProfessionalModal({
           userId: userId || null,
           unitId: unitIds[0] ?? null,
           unitIds,
+          unitDurations: cleanedUnitDurations,
           color,
           specialtyIds,
+          specialtyUnits: cleanedSpecialtyUnits,
           slotDurationMinutes,
           isActive,
         }),
@@ -392,7 +439,7 @@ export default function AdminProfessionalModal({
                 onChange={(e) => setSlotDurationMinutes(Number(e.target.value))}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
               >
-                {[30, 45, 50, 60, 90].map((min) => (
+                {[15, 20, 30, 40, 45, 50, 60, 90, 120].map((min) => (
                   <option key={min} value={min}>
                     {min} minutos
                   </option>
@@ -404,34 +451,61 @@ export default function AdminProfessionalModal({
           {units.length > 0 && (
             <div>
               <span className="block text-sm font-medium text-slate-700">
-                Unidades de atendimento
+                Unidades de atendimento e tempo padrão
               </span>
               <p className="mt-0.5 text-xs text-slate-500">
-                Selecione uma ou mais unidades em que o profissional atende nesta clínica.
+                Selecione as unidades e ajuste o tempo padrão de sessão quando variar por unidade.
               </p>
-              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="mt-2 space-y-2">
                 {units.map((u) => {
                   const checked = unitIds.includes(u.id);
+                  const unitMin = unitDurations[u.id] ?? slotDurationMinutes;
                   return (
-                    <label
+                    <div
                       key={u.id}
-                      className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition ${
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition ${
                         checked
                           ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleUnit(u.id)}
-                        className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
-                      />
-                      <span className="truncate font-medium">
-                        {u.name}
-                        {!u.is_active ? ' (Inativa)' : ''}
-                      </span>
-                    </label>
+                      <label className="flex flex-1 cursor-pointer items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleUnit(u.id)}
+                          className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                        />
+                        <span className="truncate font-medium">
+                          {u.name}
+                          {!u.is_active ? ' (Inativa)' : ''}
+                        </span>
+                      </label>
+                      {checked && (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs text-slate-600">
+                            Padrão:
+                          </span>
+                          <select
+                            aria-label={`Duração padrão na unidade ${u.name}`}
+                            value={unitMin}
+                            onChange={(e) =>
+                              setUnitDurations((prev) => ({
+                                ...prev,
+                                [u.id]: Number(e.target.value),
+                              }))
+                            }
+                            className="h-8 rounded-md border border-emerald-300 bg-white px-2 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                          >
+                            {DURATION_PRESETS.map((min) => (
+                              <option key={min} value={min}>
+                                {min} min
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -444,26 +518,61 @@ export default function AdminProfessionalModal({
                 Especialidades atendidas
               </span>
             </div>
-            <div className="mt-2 grid grid-cols-2 gap-2">
+            <p className="mt-0.5 text-xs text-slate-500">
+              Vincule uma ou mais especialidades e, se houver múltiplas unidades, defina em quais unidades cada especialidade é atendida.
+            </p>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
               {specialties.map((sp) => {
                 const checked = specialtyIds.includes(sp.id);
+                const selectedUnitObjects = units.filter((u) =>
+                  unitIds.includes(u.id)
+                );
+                const scopedUnits =
+                  specialtyUnits[sp.id] && specialtyUnits[sp.id].length > 0
+                    ? specialtyUnits[sp.id]
+                    : unitIds;
+
                 return (
-                  <label
+                  <div
                     key={sp.id}
-                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition ${
+                    className={`rounded-lg border px-3 py-2 text-sm transition ${
                       checked
                         ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
                         : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                     }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleSpecialty(sp.id)}
-                      className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
-                    />
-                    <span className="truncate font-medium">{sp.name}</span>
-                  </label>
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleSpecialty(sp.id)}
+                        className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                      />
+                      <span className="truncate font-medium">{sp.name}</span>
+                    </label>
+
+                    {checked && selectedUnitObjects.length > 1 && (
+                      <div className="mt-2 flex flex-wrap gap-1 border-t border-emerald-200/70 pt-2">
+                        {selectedUnitObjects.map((u) => {
+                          const uActive = scopedUnits.includes(u.id);
+                          return (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() => toggleSpecialtyUnit(sp.id, u.id)}
+                              className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                                uActive
+                                  ? 'border-emerald-600 bg-white text-emerald-900'
+                                  : 'border-slate-200 bg-slate-100/70 text-slate-500'
+                              }`}
+                            >
+                              {u.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

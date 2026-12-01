@@ -125,10 +125,10 @@ export async function GET(req: NextRequest) {
         .order('created_at', { ascending: true }),
       supabase
         .from('professional_specialties')
-        .select('professional_id, specialty_id'),
+        .select('professional_id, specialty_id, unit_ids'),
       supabase
         .from('professional_units')
-        .select('professional_id, unit_id'),
+        .select('professional_id, unit_id, default_duration_minutes'),
       visibleScheduleIds.length > 0
         ? supabase
             .from('schedule_managers')
@@ -161,7 +161,9 @@ export async function GET(req: NextRequest) {
         .order('name', { ascending: true }),
       supabase
         .from('services')
-        .select('id, organization_id, specialty_id, name, duration_minutes, is_active')
+        .select(
+          'id, organization_id, specialty_id, unit_id, professional_id, billing_origin, package_sessions_count, name, duration_minutes, is_active'
+        )
         .eq('organization_id', orgId)
         .order('name', { ascending: true }),
       visibleScheduleIds.length > 0
@@ -184,16 +186,56 @@ export async function GET(req: NextRequest) {
         .limit(80),
     ]);
 
+    let resolvedProfSpecsRes: {
+      data: Array<{
+        professional_id: string;
+        specialty_id: string;
+        unit_ids?: string[] | null;
+      }> | null;
+      error: typeof profSpecRes.error;
+    } = profSpecRes;
+    if (profSpecRes.error && profSpecRes.error.code === '42703') {
+      resolvedProfSpecsRes = await supabase
+        .from('professional_specialties')
+        .select('professional_id, specialty_id');
+    }
+
+    let resolvedProfUnitsRes: {
+      data: Array<{
+        professional_id: string;
+        unit_id: string;
+        default_duration_minutes?: number | null;
+      }> | null;
+      error: typeof profUnitsRes.error;
+    } = profUnitsRes;
+    if (profUnitsRes.error && profUnitsRes.error.code === '42703') {
+      resolvedProfUnitsRes = await supabase
+        .from('professional_units')
+        .select('professional_id, unit_id');
+    }
+
+    let resolvedServicesRes: {
+      data: Array<Record<string, unknown>> | null;
+      error: typeof servicesRes.error;
+    } = servicesRes;
+    if (servicesRes.error && servicesRes.error.code === '42703') {
+      resolvedServicesRes = await supabase
+        .from('services')
+        .select('id, organization_id, specialty_id, name, duration_minutes, is_active')
+        .eq('organization_id', orgId)
+        .order('name', { ascending: true });
+    }
+
     const queryResults = [
       unitsRes,
       specialtiesRes,
       professionalsRes,
-      profSpecRes,
+      resolvedProfSpecsRes,
       managersRes,
       availabilityRes,
       blocksRes,
       patientsRes,
-      servicesRes,
+      resolvedServicesRes,
       appointmentsRes,
       auditRes,
     ];
@@ -217,26 +259,44 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const specLinks = (profSpecRes.data ?? []) as {
+    const specLinks = (resolvedProfSpecsRes.data ?? []) as Array<{
       professional_id: string;
       specialty_id: string;
-    }[];
+      unit_ids?: string[] | null;
+    }>;
     const specsByProf = new Map<string, string[]>();
+    const specUnitsByProf = new Map<string, Record<string, string[]>>();
     for (const link of specLinks) {
       const list = specsByProf.get(link.professional_id) ?? [];
       list.push(link.specialty_id);
       specsByProf.set(link.professional_id, list);
+
+      if (Array.isArray(link.unit_ids) && link.unit_ids.length > 0) {
+        const current = specUnitsByProf.get(link.professional_id) ?? {};
+        current[link.specialty_id] = link.unit_ids.filter(
+          (u): u is string => typeof u === 'string'
+        );
+        specUnitsByProf.set(link.professional_id, current);
+      }
     }
 
     const unitsByProf = new Map<string, string[]>();
-    if (!profUnitsRes.error) {
-      for (const link of (profUnitsRes.data ?? []) as {
-        professional_id: string;
-        unit_id: string;
-      }[]) {
+    const unitDurationsByProf = new Map<string, Record<string, number>>();
+    if (!resolvedProfUnitsRes.error) {
+      for (const link of resolvedProfUnitsRes.data ?? []) {
         const list = unitsByProf.get(link.professional_id) ?? [];
         list.push(link.unit_id);
         unitsByProf.set(link.professional_id, list);
+
+        if (
+          typeof link.default_duration_minutes === 'number' &&
+          link.default_duration_minutes >= 10 &&
+          link.default_duration_minutes <= 240
+        ) {
+          const durations = unitDurationsByProf.get(link.professional_id) ?? {};
+          durations[link.unit_id] = link.default_duration_minutes;
+          unitDurationsByProf.set(link.professional_id, durations);
+        }
       }
     }
 
@@ -253,6 +313,8 @@ export async function GET(req: NextRequest) {
         return {
           ...p,
           unit_ids: unitIds,
+          unit_durations: unitDurationsByProf.get(p.id) ?? {},
+          specialty_units: specUnitsByProf.get(p.id) ?? {},
           specialty_ids: specsByProf.get(p.id) ?? [],
         };
       });
@@ -275,7 +337,7 @@ export async function GET(req: NextRequest) {
       availabilityRules: availabilityRes.data ?? [],
       blocks,
       patients: patientsRes.data ?? [],
-      services: servicesRes.data ?? [],
+      services: resolvedServicesRes.data ?? [],
       appointments: appointmentsRes.data ?? [],
       auditLogs: auditRes.data ?? [],
       planLimits,

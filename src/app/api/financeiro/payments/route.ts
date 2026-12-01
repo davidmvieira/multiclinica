@@ -183,24 +183,34 @@ export async function POST(req: NextRequest) {
   const currentDiscount = (charge.discount_amount_cents as number) ?? 0;
   const currentPaid = (charge.paid_amount_cents as number) ?? 0;
 
-  // Allow initializing nominal_amount_cents on the fly if the auto-created charge started at R$ 0,00
-  if (
-    currentNominal === 0 &&
-    body.initialNominalCents !== undefined
-  ) {
-    const initNominal = parseNonNegativeCents(body.initialNominalCents);
-    if (initNominal !== null && initNominal > 0) {
+  // Allow initializing or adjusting nominal_amount_cents on the fly when no payment was recorded yet
+  const targetNominalRaw =
+    currentNominal === 0 && body.initialNominalCents !== undefined
+      ? body.initialNominalCents
+      : currentPaid === 0 && body.adjustedNominalCents !== undefined
+        ? body.adjustedNominalCents
+        : undefined;
+
+  if (targetNominalRaw !== undefined) {
+    const nextNominal = parseNonNegativeCents(targetNominalRaw);
+    if (
+      nextNominal !== null &&
+      nextNominal > 0 &&
+      nextNominal !== currentNominal &&
+      nextNominal >= currentDiscount
+    ) {
+      const prevNominal = currentNominal;
       const { error: nomErr } = await supabase
         .from('financial_charges')
         .update({
-          nominal_amount_cents: initNominal,
+          nominal_amount_cents: nextNominal,
           updated_at: new Date().toISOString(),
         })
         .eq('id', chargeId)
         .eq('organization_id', context.organization.id);
 
       if (!nomErr) {
-        currentNominal = initNominal;
+        currentNominal = nextNominal;
         await recordFinancialAuditEvent(supabase, {
           organizationId: context.organization.id,
           chargeId,
@@ -209,9 +219,12 @@ export async function POST(req: NextRequest) {
           userName: actorName,
           userEmail: session.user.email,
           actionExecuted: 'UPDATE_CHARGE_AMOUNT',
-          previousValue: { nominalAmountCents: 0 },
-          newValue: { nominalAmountCents: initNominal },
-          justification: 'Definição do valor previsto durante a baixa do atendimento.',
+          previousValue: { nominalAmountCents: prevNominal },
+          newValue: { nominalAmountCents: nextNominal },
+          justification:
+            prevNominal === 0
+              ? 'Definição do valor previsto durante a baixa do atendimento.'
+              : 'Ajuste automático conforme modalidade de pagamento selecionada.',
           sourceIp,
         });
       }

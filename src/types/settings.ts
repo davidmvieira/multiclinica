@@ -2,6 +2,7 @@ import type {
   AgendaOrganization,
   AgendaProfessional,
   AgendaSchedule,
+  AgendaService,
   AgendaSpecialty,
   AgendaUnit,
   MemberRole,
@@ -48,10 +49,12 @@ export interface SettingsPayload {
   hasServiceRole: boolean;
   needsBootstrap: boolean;
   settingsMigrationPending: boolean;
+  serviceTypesMigrationPending?: boolean;
   members: SettingsMember[];
   units: SettingsUnit[];
   professionals: SettingsProfessional[];
   specialties: AgendaSpecialty[];
+  services: AgendaService[];
   patientCount: number;
   planLimits: {
     planSlug: string;

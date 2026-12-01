@@ -131,6 +131,9 @@ export default function FinanceiroWorkspace() {
     null
   );
   const [busyChargeId, setBusyChargeId] = useState<string | null>(null);
+  const [methodPricesMigrationPending, setMethodPricesMigrationPending] =
+    useState(false);
+  const [copiedSql11, setCopiedSql11] = useState(false);
 
   // Catalog form states
   const [acceptedMethodsDraft, setAcceptedMethodsDraft] = useState<
@@ -145,14 +148,21 @@ export default function FinanceiroWorkspace() {
   const [insCopayText, setInsCopayText] = useState('0,00');
   const [savingIns, setSavingIns] = useState(false);
 
-  const [priceName, setPriceName] = useState('');
-  const [priceOrigin, setPriceOrigin] =
+  // Service-linked price editor state
+  const [editingServiceKey, setEditingServiceKey] = useState<string | null>(
+    null
+  );
+  const [editPriceItemId, setEditPriceItemId] = useState<string | null>(null);
+  const [editPriceOrigin, setEditPriceOrigin] =
     useState<BillingOrigin>('particular_single');
-  const [priceServiceId, setPriceServiceId] = useState('');
-  const [priceInsuranceId, setPriceInsuranceId] = useState('');
-  const [priceSessionsCount, setPriceSessionsCount] = useState(10);
-  const [priceNominalText, setPriceNominalText] = useState('180,00');
-  const [priceCopayText, setPriceCopayText] = useState('0,00');
+  const [editPriceInsuranceId, setEditPriceInsuranceId] = useState('');
+  const [editPriceSessionsCount, setEditPriceSessionsCount] = useState(10);
+  const [editPriceNominalText, setEditPriceNominalText] = useState('50,00');
+  const [editPriceCopayText, setEditPriceCopayText] = useState('0,00');
+  const [editMethodPricesText, setEditMethodPricesText] = useState<
+    Partial<Record<PaymentMethod, string>>
+  >({});
+  const [editCreateVariation, setEditCreateVariation] = useState(false);
   const [savingPrice, setSavingPrice] = useState(false);
 
   const loadWorkspace = useCallback(
@@ -218,6 +228,20 @@ export default function FinanceiroWorkspace() {
       }
     } catch {
       setError('Não foi possível copiar o SQL automaticamente. Consulte sql.md.');
+    }
+  }
+
+  async function handleCopySection11Sql() {
+    try {
+      const res = await fetch('/api/settings/sql?section=11');
+      const data = await res.json();
+      if (data.sql) {
+        await navigator.clipboard.writeText(data.sql);
+        setCopiedSql11(true);
+        setTimeout(() => setCopiedSql11(false), 3000);
+      }
+    } catch {
+      setError('Não foi possível copiar o SQL da Seção 11. Consulte sql.md.');
     }
   }
 
@@ -358,14 +382,70 @@ export default function FinanceiroWorkspace() {
     }
   }
 
-  async function handleCreatePriceItem(e: React.FormEvent) {
+  function openServicePriceEditor(
+    serviceId: string,
+    existingItem?: (typeof activePrices)[number] | null,
+    createVariation = false
+  ) {
+    const svc = payload?.services.find((s) => s.id === serviceId);
+    setEditingServiceKey(serviceId);
+    setEditCreateVariation(createVariation);
+    setEditPriceItemId(createVariation ? null : existingItem?.id ?? null);
+    setEditPriceOrigin(
+      existingItem?.billing_origin ?? svc?.billing_origin ?? 'particular_single'
+    );
+    setEditPriceInsuranceId(existingItem?.insurance_id ?? '');
+    setEditPriceSessionsCount(
+      existingItem?.package_sessions_count ?? svc?.package_sessions_count ?? 10
+    );
+    setEditPriceNominalText(
+      existingItem
+        ? (existingItem.nominal_amount_cents / 100).toFixed(2).replace('.', ',')
+        : '50,00'
+    );
+    setEditPriceCopayText(
+      existingItem
+        ? (existingItem.copay_amount_cents / 100).toFixed(2).replace('.', ',')
+        : '0,00'
+    );
+    const nextMethods: Partial<Record<PaymentMethod, string>> = {};
+    if (!createVariation && existingItem?.method_prices_cents) {
+      for (const [mKey, cents] of Object.entries(
+        existingItem.method_prices_cents
+      )) {
+        if (typeof cents === 'number') {
+          nextMethods[mKey as PaymentMethod] = (cents / 100)
+            .toFixed(2)
+            .replace('.', ',');
+        }
+      }
+    }
+    setEditMethodPricesText(nextMethods);
+  }
+
+  async function handleSaveServicePrice(e: React.FormEvent, serviceId: string) {
     e.preventDefault();
-    const nominalCents = parseCurrencyToCents(priceNominalText);
-    const copayCents = parseCurrencyToCents(priceCopayText) ?? 0;
+    const nominalCents = parseCurrencyToCents(editPriceNominalText);
+    const copayCents = parseCurrencyToCents(editPriceCopayText) ?? 0;
     if (nominalCents === null) {
-      setError('Informe um valor válido para o item da tabela.');
+      setError('Informe um valor base válido para a consulta.');
       return;
     }
+
+    const methodPricesCents: Partial<Record<PaymentMethod, number>> = {};
+    for (const method of acceptedMethodsDraft) {
+      const raw = (editMethodPricesText[method] ?? '').trim();
+      if (!raw) continue;
+      const parsed = parseCurrencyToCents(raw);
+      if (parsed === null) {
+        setError(
+          `Informe um valor válido para ${PAYMENT_METHOD_META[method].shortLabel}.`
+        );
+        return;
+      }
+      methodPricesCents[method] = parsed;
+    }
+
     setSavingPrice(true);
     setError(null);
     try {
@@ -373,28 +453,36 @@ export default function FinanceiroWorkspace() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          kind: 'price_item',
-          name: priceName.trim(),
-          billingOrigin: priceOrigin,
-          serviceId: priceServiceId || null,
+          kind: 'upsert_service_price',
+          id: editPriceItemId,
+          serviceId,
+          createVariation: editCreateVariation,
+          billingOrigin: editPriceOrigin,
           insuranceId:
-            priceOrigin === 'insurance' ? priceInsuranceId || null : null,
+            editPriceOrigin === 'insurance' ? editPriceInsuranceId || null : null,
           packageSessionsCount:
-            priceOrigin === 'particular_package' ? priceSessionsCount : 1,
+            editPriceOrigin === 'particular_package'
+              ? editPriceSessionsCount
+              : 1,
           nominalAmountCents: nominalCents,
-          copayAmountCents: priceOrigin === 'insurance' ? copayCents : 0,
+          copayAmountCents: editPriceOrigin === 'insurance' ? copayCents : 0,
+          methodPricesCents,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? 'Erro ao cadastrar item de preço.');
+        setError(data.error ?? 'Erro ao salvar valores da consulta.');
         return;
       }
-      setPriceName('');
-      setNotice('Item adicionado à tabela de preços.');
+      if (data.methodPricesMigrationPending) {
+        setMethodPricesMigrationPending(true);
+      }
+      setEditingServiceKey(null);
+      setEditPriceItemId(null);
+      setNotice('Valores da consulta atualizados com sucesso.');
       await loadWorkspace(period);
     } catch {
-      setError('Falha de conexão ao salvar tabela de preços.');
+      setError('Falha de conexão ao salvar valores da consulta.');
     } finally {
       setSavingPrice(false);
     }
@@ -550,6 +638,10 @@ export default function FinanceiroWorkspace() {
 
   const activeInsurances = payload.insurances.filter((i) => i.is_active);
   const activePrices = payload.priceItems.filter((p) => p.is_active);
+  const activeServices = payload.services.filter((s) => s.is_active !== false);
+  const canEditPrices = Boolean(
+    payload.canManagePrices ?? payload.canManageCatalog
+  );
 
   function renderChargeRows(items: FinancialChargeRecord[]) {
     if (items.length === 0) {
@@ -1306,9 +1398,36 @@ export default function FinanceiroWorkspace() {
       {/* Tab 3: Tabelas, Convênios e Formas de Pagamento */}
       {activeTab === 'catalog' && (
         <section className="space-y-6">
+          {methodPricesMigrationPending && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+              <span>
+                Para salvar valores diferenciados por modalidade (Pix, Débito, Crédito), execute a <strong>Seção 11 do sql.md</strong> no Supabase.
+              </span>
+              <button
+                type="button"
+                onClick={handleCopySection11Sql}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                {copiedSql11 ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    SQL copiado
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copiar SQL (Seção 11)
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
           {!payload.canManageCatalog && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
-              Visualização somente leitura. Apenas Administrador, Gestor de Unidade ou Financeiro podem editar tabelas de preço, convênios e formas de pagamento.
+              {canEditPrices
+                ? 'Você pode adequar os valores de consulta por Tipo de Atendimento e modalidade de pagamento abaixo. Convênios e formas de pagamento globais são gerenciados pela administração.'
+                : 'Visualização somente leitura. Apenas Administrador, Gestor de Unidade ou Financeiro podem editar convênios e formas de pagamento.'}
             </div>
           )}
 
@@ -1490,167 +1609,356 @@ export default function FinanceiroWorkspace() {
             </div>
           </div>
 
-          {/* Price Table */}
+          {/* Service-linked Price Table */}
           <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <h2 className="text-base font-bold text-slate-900">
-              Tabela de Preços e Pacotes
-            </h2>
-            <p className="text-xs text-slate-500">
-              Valores padronizados por tipo de origem para agilizar lançamentos e auto-preencher sessões realizadas.
-            </p>
-
-            {payload.canManageCatalog && (
-              <form
-                onSubmit={handleCreatePriceItem}
-                className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-6"
-              >
-                <input
-                  type="text"
-                  required
-                  value={priceName}
-                  onChange={(e) => setPriceName(e.target.value)}
-                  placeholder="Nome do procedimento / pacote *"
-                  className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 outline-none focus:border-emerald-600 sm:col-span-2"
-                />
-
-                <select
-                  value={priceOrigin}
-                  onChange={(e) =>
-                    setPriceOrigin(e.target.value as BillingOrigin)
-                  }
-                  className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-emerald-600"
-                >
-                  <option value="particular_single">Particular Avulsa</option>
-                  <option value="particular_package">Pacote Sessões</option>
-                  <option value="insurance">Convênio</option>
-                </select>
-
-                <select
-                  value={priceServiceId}
-                  onChange={(e) => setPriceServiceId(e.target.value)}
-                  className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-emerald-600"
-                >
-                  <option value="">Serviço agenda (opcional)</option>
-                  {payload.services.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-
-                {priceOrigin === 'particular_package' ? (
-                  <input
-                    type="number"
-                    min={1}
-                    max={200}
-                    value={priceSessionsCount}
-                    onChange={(e) =>
-                      setPriceSessionsCount(Number(e.target.value) || 1)
-                    }
-                    placeholder="Nº sessões"
-                    className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-emerald-600"
-                  />
-                ) : priceOrigin === 'insurance' ? (
-                  <select
-                    value={priceInsuranceId}
-                    onChange={(e) => setPriceInsuranceId(e.target.value)}
-                    className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-emerald-600"
-                  >
-                    <option value="">Convênio...</option>
-                    {activeInsurances.map((ins) => (
-                      <option key={ins.id} value={ins.id}>
-                        {ins.name}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <div className="hidden sm:block" />
-                )}
-
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={priceNominalText}
-                    onChange={(e) => setPriceNominalText(e.target.value)}
-                    placeholder="Valor (R$)"
-                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-emerald-600"
-                  />
-                  {priceOrigin === 'insurance' && (
-                    <input
-                      type="text"
-                      value={priceCopayText}
-                      onChange={(e) => setPriceCopayText(e.target.value)}
-                      placeholder="Copag."
-                      className="h-9 w-24 rounded-lg border border-slate-300 bg-white px-2 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-emerald-600"
-                    />
-                  )}
-                  <button
-                    type="submit"
-                    disabled={savingPrice}
-                    className="h-9 shrink-0 cursor-pointer rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                  >
-                    Salvar
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <div className="mt-4 divide-y divide-slate-200 rounded-lg border border-slate-200">
-              {activePrices.length === 0 ? (
-                <p className="px-4 py-6 text-center text-xs text-slate-500">
-                  Nenhum item cadastrado na tabela de preços.
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Valores por Tipo de Atendimento
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Lista automaticamente os Tipos de Atendimento configurados em Configurações. Defina o valor base e valores específicos por modalidade de pagamento (ex.: Pix, Débito, Crédito).
                 </p>
-              ) : (
-                activePrices.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
-                  >
-                    <div>
-                      <span className="font-semibold text-slate-900">
-                        {item.name}
-                      </span>
-                      <span className="ml-2 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
-                        {BILLING_ORIGIN_META[item.billing_origin].shortLabel}
-                      </span>
-                      {item.insurance_name && (
-                        <span className="ml-1.5 text-slate-600">
-                          · {item.insurance_name}
-                        </span>
-                      )}
-                      {item.service_name && (
-                        <span className="ml-1.5 text-slate-500">
-                          · Agenda: {item.service_name}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-4">
-                      {item.billing_origin === 'particular_package' && (
-                        <span className="font-mono text-slate-600 tabular-nums">
-                          {item.package_sessions_count} sessões
-                        </span>
-                      )}
-                      <span className="font-mono font-bold text-slate-900 tabular-nums">
-                        {formatBrlFromCents(item.nominal_amount_cents)}
-                      </span>
-                      {payload.canManageCatalog && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleArchiveCatalogItem('price_item', item.id)
-                          }
-                          title="Arquivar item"
-                          className="cursor-pointer text-slate-400 hover:text-red-600"
-                        >
-                          <Archive className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
+              </div>
+              <Link
+                href="/configuracoes"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                Gerenciar tipos em Configurações
+              </Link>
             </div>
+
+            {activeServices.length === 0 ? (
+              <div className="mt-4 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 px-6 py-8 text-center">
+                <p className="text-sm font-semibold text-slate-800">
+                  Nenhum Tipo de Atendimento configurado ainda
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Cadastre seus tipos de atendimento em Configurações (após cadastrar um profissional com agenda) para definir os valores aqui no Financeiro.
+                </p>
+                <Link
+                  href="/configuracoes"
+                  className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  Ir para Configurações
+                </Link>
+              </div>
+            ) : (
+              <div className="mt-4 divide-y divide-slate-200 rounded-lg border border-slate-200">
+                {activeServices.map((svc) => {
+                  const linkedPrices = activePrices.filter(
+                    (p) => p.service_id === svc.id
+                  );
+                  const isEditingThis = editingServiceKey === svc.id;
+                  const metaParts = [
+                    `${svc.duration_minutes} min`,
+                    svc.specialty_name || null,
+                    svc.unit_name || null,
+                    svc.professional_name || null,
+                  ].filter(Boolean);
+
+                  return (
+                    <div key={svc.id} className="px-4 py-3.5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-900">
+                              {svc.name}
+                            </span>
+                            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 tabular-nums">
+                              {metaParts.join(' · ')}
+                            </span>
+                          </div>
+
+                          {linkedPrices.length === 0 ? (
+                            <p className="text-xs text-amber-700">
+                              Sem valor configurado ainda — defina o valor padrão e por modalidade.
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5 pt-1">
+                              {linkedPrices.map((item) => {
+                                const methodEntries = (
+                                  Object.entries(
+                                    item.method_prices_cents ?? {}
+                                  ) as [PaymentMethod, number][]
+                                ).filter(([, c]) => typeof c === 'number');
+
+                                return (
+                                  <div
+                                    key={item.id}
+                                    className="flex flex-wrap items-center gap-2 text-xs text-slate-700"
+                                  >
+                                    <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                                      {
+                                        BILLING_ORIGIN_META[item.billing_origin]
+                                          .shortLabel
+                                      }
+                                      {item.billing_origin ===
+                                        'particular_package' &&
+                                      item.package_sessions_count
+                                        ? ` (${item.package_sessions_count}x)`
+                                        : ''}
+                                      {item.insurance_name
+                                        ? ` · ${item.insurance_name}`
+                                        : ''}
+                                    </span>
+
+                                    <span className="font-mono font-bold text-slate-900 tabular-nums">
+                                      Padrão:{' '}
+                                      {formatBrlFromCents(
+                                        item.nominal_amount_cents
+                                      )}
+                                    </span>
+
+                                    {methodEntries.length > 0 && (
+                                      <span className="font-mono text-[11px] text-emerald-800 tabular-nums">
+                                        ·{' '}
+                                        {methodEntries
+                                          .map(
+                                            ([m, cents]) =>
+                                              `${PAYMENT_METHOD_META[m].shortLabel} ${formatBrlFromCents(cents)}`
+                                          )
+                                          .join(' · ')}
+                                      </span>
+                                    )}
+
+                                    {canEditPrices && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openServicePriceEditor(
+                                            svc.id,
+                                            item,
+                                            false
+                                          )
+                                        }
+                                        className="cursor-pointer text-[11px] font-semibold text-emerald-700 hover:underline"
+                                      >
+                                        Editar
+                                      </button>
+                                    )}
+                                    {canEditPrices && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleArchiveCatalogItem(
+                                            'price_item',
+                                            item.id
+                                          )
+                                        }
+                                        title="Arquivar esta tabela de valor"
+                                        className="cursor-pointer text-slate-400 hover:text-red-600"
+                                      >
+                                        <Archive className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {canEditPrices && (
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isEditingThis && !editCreateVariation) {
+                                  setEditingServiceKey(null);
+                                } else {
+                                  openServicePriceEditor(
+                                    svc.id,
+                                    linkedPrices[0] ?? null,
+                                    false
+                                  );
+                                }
+                              }}
+                              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                            >
+                              {isEditingThis && !editCreateVariation
+                                ? 'Fechar'
+                                : linkedPrices.length === 0
+                                  ? 'Definir valores'
+                                  : 'Adequar valores'}
+                            </button>
+                            {linkedPrices.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openServicePriceEditor(svc.id, null, true)
+                                }
+                                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                Variação
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {isEditingThis && canEditPrices && (
+                        <form
+                          onSubmit={(e) => handleSaveServicePrice(e, svc.id)}
+                          className="mt-3.5 space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/40 p-4"
+                        >
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-700">
+                                Origem de cobrança
+                              </label>
+                              <select
+                                value={editPriceOrigin}
+                                onChange={(e) =>
+                                  setEditPriceOrigin(
+                                    e.target.value as BillingOrigin
+                                  )
+                                }
+                                className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-emerald-600"
+                              >
+                                <option value="particular_single">
+                                  Particular Avulsa
+                                </option>
+                                <option value="particular_package">
+                                  Pacote de Sessões
+                                </option>
+                                <option value="insurance">Convênio</option>
+                              </select>
+                            </div>
+
+                            {editPriceOrigin === 'particular_package' && (
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  Sessões do pacote
+                                </label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={200}
+                                  value={editPriceSessionsCount}
+                                  onChange={(e) =>
+                                    setEditPriceSessionsCount(
+                                      Math.max(1, Number(e.target.value) || 1)
+                                    )
+                                  }
+                                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                                />
+                              </div>
+                            )}
+
+                            {editPriceOrigin === 'insurance' && (
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  Convênio
+                                </label>
+                                <select
+                                  value={editPriceInsuranceId}
+                                  onChange={(e) =>
+                                    setEditPriceInsuranceId(e.target.value)
+                                  }
+                                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-emerald-600"
+                                >
+                                  <option value="">Selecione...</option>
+                                  {activeInsurances.map((ins) => (
+                                    <option key={ins.id} value={ins.id}>
+                                      {ins.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-700">
+                                Valor base padrão (R$) *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={editPriceNominalText}
+                                onChange={(e) =>
+                                  setEditPriceNominalText(e.target.value)
+                                }
+                                placeholder="50,00"
+                                className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                              />
+                            </div>
+
+                            {editPriceOrigin === 'insurance' && (
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-700">
+                                  Copagamento (R$)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editPriceCopayText}
+                                  onChange={(e) =>
+                                    setEditPriceCopayText(e.target.value)
+                                  }
+                                  placeholder="0,00"
+                                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          <div>
+                            <p className="text-[11px] font-semibold text-slate-700">
+                              Valor específico por modalidade de pagamento (opcional — deixe vazio para usar o valor base)
+                            </p>
+                            <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                              {payload.paymentSettings.accepted_methods.map(
+                                (method) => (
+                                  <div key={method}>
+                                    <label className="block text-[11px] text-slate-600">
+                                      {PAYMENT_METHOD_META[method].shortLabel}
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={editMethodPricesText[method] ?? ''}
+                                      onChange={(e) =>
+                                        setEditMethodPricesText((prev) => ({
+                                          ...prev,
+                                          [method]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={editPriceNominalText || 'Padrão'}
+                                      className="mt-0.5 h-8 w-full rounded-md border border-slate-300 bg-white px-2 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                                    />
+                                  </div>
+                                )
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingServiceKey(null);
+                                setEditPriceItemId(null);
+                              }}
+                              className="h-8 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={savingPrice}
+                              className="h-8 cursor-pointer rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                            >
+                              {savingPrice ? 'Salvando...' : 'Salvar valores'}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -1738,6 +2046,7 @@ export default function FinanceiroWorkspace() {
         <ChargeModal
           patients={payload.patients}
           professionals={payload.professionals}
+          services={payload.services}
           insurances={payload.insurances}
           priceItems={payload.priceItems}
           availableAppointments={payload.availableAppointments}
@@ -1754,6 +2063,7 @@ export default function FinanceiroWorkspace() {
         <PaymentModal
           mode={paymentModal}
           paymentSettings={payload.paymentSettings}
+          priceItems={payload.priceItems}
           onClose={() => setPaymentModal(null)}
           onSaved={async (msg) => {
             setNotice(msg);

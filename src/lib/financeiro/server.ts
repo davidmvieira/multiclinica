@@ -146,6 +146,40 @@ export function canUserManageFinanceCatalog(
   return role === 'admin' || role === 'unit_manager' || role === 'financial';
 }
 
+export function canUserManagePriceTable(
+  role: MemberRole,
+  isOwner: boolean,
+  hasActiveProfessional: boolean
+): boolean {
+  if (isOwner) return true;
+  if (
+    role === 'admin' ||
+    role === 'unit_manager' ||
+    role === 'financial' ||
+    role === 'professional'
+  ) {
+    return true;
+  }
+  return hasActiveProfessional;
+}
+
+export function sanitizeMethodPricesCents(
+  raw: unknown
+): Partial<Record<PaymentMethod, number>> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const result: Partial<Record<PaymentMethod, number>> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isValidPaymentMethod(key)) continue;
+    const cents = parseNonNegativeCents(val);
+    if (cents !== null) {
+      result[key] = cents;
+    }
+  }
+  return result;
+}
+
 export async function recordFinancialAuditEvent(
   supabase: SupabaseClient,
   params: {

@@ -13,10 +13,12 @@ import {
 import {
   ALL_PAYMENT_METHODS,
   canUserManageFinanceCatalog,
+  canUserManagePriceTable,
   isValidBillingOrigin,
   isValidPaymentMethod,
   parseNonNegativeCents,
   recordFinancialAuditEvent,
+  sanitizeMethodPricesCents,
 } from '@/lib/financeiro/server';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
@@ -73,18 +75,36 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const kind = typeof body.kind === 'string' ? body.kind : '';
   const isOwner = context.organization.owner_user_id === session.user.id;
-  if (!canUserManageFinanceCatalog(context.role, isOwner)) {
+  const isPriceKind = kind === 'price_item' || kind === 'upsert_service_price';
+
+  let hasActiveProf = false;
+  if (isPriceKind && !canUserManageFinanceCatalog(context.role, isOwner)) {
+    const { data: profRows } = await supabase
+      .from('professionals')
+      .select('id')
+      .eq('organization_id', context.organization.id)
+      .eq('user_id', session.user.id)
+      .limit(1);
+    hasActiveProf = Array.isArray(profRows) && profRows.length > 0;
+  }
+
+  const allowed = isPriceKind
+    ? canUserManagePriceTable(context.role, isOwner, hasActiveProf)
+    : canUserManageFinanceCatalog(context.role, isOwner);
+
+  if (!allowed) {
     return NextResponse.json(
       {
-        error:
-          'Apenas Administrador, Gestor de Unidade ou Financeiro podem alterar tabelas, convênios e formas de pagamento.',
+        error: isPriceKind
+          ? 'Permissão negada para adequar valores de consulta.'
+          : 'Apenas Administrador, Gestor de Unidade ou Financeiro podem alterar convênios e formas de pagamento.',
       },
       { status: 403 }
     );
   }
 
-  const kind = typeof body.kind === 'string' ? body.kind : '';
   const sourceIp = extractSourceIp(req);
   const actorName = session.user.name || session.user.email || 'Usuário';
 
@@ -146,6 +166,250 @@ export async function POST(req: NextRequest) {
     return response;
   }
 
+  if (kind === 'upsert_service_price') {
+    const serviceId =
+      typeof body.serviceId === 'string' && UUID_REGEX.test(body.serviceId)
+        ? body.serviceId
+        : '';
+
+    if (!serviceId) {
+      return NextResponse.json(
+        { error: 'Selecione um Tipo de Atendimento válido.' },
+        { status: 400 }
+      );
+    }
+
+    let svcName: string | null = null;
+    let svcBillingOrigin = 'particular_single';
+    let svcPackageSessions = 1;
+
+    const svcRes = await supabase
+      .from('services')
+      .select('id, name, billing_origin, package_sessions_count')
+      .eq('id', serviceId)
+      .eq('organization_id', context.organization.id)
+      .maybeSingle();
+
+    if (svcRes.error && svcRes.error.code === '42703') {
+      const legacySvc = await supabase
+        .from('services')
+        .select('id, name')
+        .eq('id', serviceId)
+        .eq('organization_id', context.organization.id)
+        .maybeSingle();
+      if (legacySvc.data) {
+        svcName = legacySvc.data.name as string;
+      }
+    } else if (svcRes.data) {
+      svcName = svcRes.data.name as string;
+      if (isValidBillingOrigin(svcRes.data.billing_origin)) {
+        svcBillingOrigin = svcRes.data.billing_origin;
+      }
+      if (
+        typeof svcRes.data.package_sessions_count === 'number' &&
+        svcRes.data.package_sessions_count >= 1
+      ) {
+        svcPackageSessions = svcRes.data.package_sessions_count;
+      }
+    }
+
+    if (!svcName) {
+      return NextResponse.json(
+        { error: 'Tipo de Atendimento não encontrado nesta clínica.' },
+        { status: 404 }
+      );
+    }
+
+    const billingOrigin = isValidBillingOrigin(body.billingOrigin)
+      ? body.billingOrigin
+      : isValidBillingOrigin(svcBillingOrigin)
+        ? svcBillingOrigin
+        : 'particular_single';
+
+    const nominalCents = parseNonNegativeCents(body.nominalAmountCents);
+    if (nominalCents === null) {
+      return NextResponse.json(
+        { error: 'Informe um valor base válido.' },
+        { status: 400 }
+      );
+    }
+
+    const copayCents =
+      billingOrigin === 'insurance'
+        ? parseNonNegativeCents(body.copayAmountCents ?? 0) ?? 0
+        : 0;
+
+    const packageSessionsCount =
+      billingOrigin === 'particular_package'
+        ? typeof body.packageSessionsCount === 'number' &&
+          Number.isInteger(body.packageSessionsCount) &&
+          body.packageSessionsCount >= 1 &&
+          body.packageSessionsCount <= 200
+          ? body.packageSessionsCount
+          : Math.max(svcPackageSessions, 1)
+        : 1;
+
+    const insuranceId =
+      billingOrigin === 'insurance' &&
+      typeof body.insuranceId === 'string' &&
+      UUID_REGEX.test(body.insuranceId)
+        ? body.insuranceId
+        : null;
+
+    const methodPricesCents = sanitizeMethodPricesCents(body.methodPricesCents);
+    const customLabel = cleanOptionalText(body.name, 140);
+    const itemName = customLabel && customLabel.length >= 2 ? customLabel : svcName;
+
+    const explicitId =
+      typeof body.id === 'string' && UUID_REGEX.test(body.id) ? body.id : null;
+    const createVariation = Boolean(body.createVariation);
+
+    let targetId = explicitId;
+    if (!targetId && !createVariation) {
+      let existingQuery = supabase
+        .from('financial_price_items')
+        .select('id')
+        .eq('organization_id', context.organization.id)
+        .eq('service_id', serviceId)
+        .eq('billing_origin', billingOrigin)
+        .eq('is_active', true)
+        .limit(1);
+
+      if (insuranceId) {
+        existingQuery = existingQuery.eq('insurance_id', insuranceId);
+      } else {
+        existingQuery = existingQuery.is('insurance_id', null);
+      }
+
+      const { data: existingRows } = await existingQuery;
+      if (Array.isArray(existingRows) && existingRows.length > 0) {
+        targetId = existingRows[0].id as string;
+      }
+    }
+
+    let savedData: Record<string, unknown> | null = null;
+    let methodPricesMigrationPending = false;
+
+    if (targetId) {
+      const updatePayload: Record<string, unknown> = {
+        name: itemName,
+        billing_origin: billingOrigin,
+        insurance_id: insuranceId,
+        package_sessions_count: packageSessionsCount,
+        nominal_amount_cents: nominalCents,
+        copay_amount_cents: copayCents,
+        method_prices_cents: methodPricesCents,
+        is_active: true,
+        updated_at: new Date().toISOString(),
+      };
+
+      const res = await supabase
+        .from('financial_price_items')
+        .update(updatePayload)
+        .eq('id', targetId)
+        .eq('organization_id', context.organization.id)
+        .select('*')
+        .single();
+
+      if (res.error && res.error.code === '42703') {
+        methodPricesMigrationPending = true;
+        delete updatePayload.method_prices_cents;
+        const legacyRes = await supabase
+          .from('financial_price_items')
+          .update(updatePayload)
+          .eq('id', targetId)
+          .eq('organization_id', context.organization.id)
+          .select('*')
+          .single();
+        if (legacyRes.error || !legacyRes.data) {
+          return NextResponse.json(
+            { error: 'Não foi possível atualizar os valores deste atendimento.' },
+            { status: 502 }
+          );
+        }
+        savedData = legacyRes.data as Record<string, unknown>;
+      } else if (res.error || !res.data) {
+        return NextResponse.json(
+          { error: 'Não foi possível atualizar os valores deste atendimento.' },
+          { status: 502 }
+        );
+      } else {
+        savedData = res.data as Record<string, unknown>;
+      }
+    } else {
+      const insertPayload: Record<string, unknown> = {
+        organization_id: context.organization.id,
+        name: itemName,
+        billing_origin: billingOrigin,
+        insurance_id: insuranceId,
+        package_sessions_count: packageSessionsCount,
+        nominal_amount_cents: nominalCents,
+        copay_amount_cents: copayCents,
+        method_prices_cents: methodPricesCents,
+        service_id: serviceId,
+        is_active: true,
+      };
+
+      const res = await supabase
+        .from('financial_price_items')
+        .insert(insertPayload)
+        .select('*')
+        .single();
+
+      if (res.error && res.error.code === '42703') {
+        methodPricesMigrationPending = true;
+        delete insertPayload.method_prices_cents;
+        const legacyRes = await supabase
+          .from('financial_price_items')
+          .insert(insertPayload)
+          .select('*')
+          .single();
+        if (legacyRes.error || !legacyRes.data) {
+          return NextResponse.json(
+            { error: 'Não foi possível salvar os valores deste atendimento.' },
+            { status: 502 }
+          );
+        }
+        savedData = legacyRes.data as Record<string, unknown>;
+      } else if (res.error || !res.data) {
+        return NextResponse.json(
+          { error: 'Não foi possível salvar os valores deste atendimento.' },
+          { status: 502 }
+        );
+      } else {
+        savedData = res.data as Record<string, unknown>;
+      }
+    }
+
+    await recordFinancialAuditEvent(supabase, {
+      organizationId: context.organization.id,
+      userId: session.user.id,
+      userName: actorName,
+      userEmail: session.user.email,
+      actionExecuted: 'MANAGE_PRICE_TABLE',
+      newValue: {
+        id: savedData.id,
+        serviceId,
+        name: itemName,
+        billingOrigin,
+        nominalAmountCents: nominalCents,
+        packageSessionsCount,
+        copayAmountCents: copayCents,
+        methodPricesCents,
+      },
+      sourceIp,
+    });
+
+    const response = NextResponse.json(
+      { priceItem: savedData, methodPricesMigrationPending },
+      { status: targetId ? 200 : 201 }
+    );
+    if (session.refreshed) {
+      setSessionCookies(response, req, session.accessToken, session.refreshToken);
+    }
+    return response;
+  }
+
   if (kind === 'price_item') {
     const name = cleanOptionalText(body.name, 140);
     if (!name || name.length < 2) {
@@ -196,27 +460,51 @@ export async function POST(req: NextRequest) {
         ? body.serviceId
         : null;
 
-    const { data, error } = await supabase
+    const methodPricesCents = sanitizeMethodPricesCents(body.methodPricesCents);
+
+    const insertPayload: Record<string, unknown> = {
+      organization_id: context.organization.id,
+      name,
+      billing_origin: billingOrigin,
+      insurance_id: insuranceId,
+      package_sessions_count: packageSessionsCount,
+      nominal_amount_cents: nominalCents,
+      copay_amount_cents: copayCents,
+      method_prices_cents: methodPricesCents,
+      service_id: serviceId,
+      is_active: true,
+    };
+
+    let data: Record<string, unknown> | null = null;
+    let methodPricesMigrationPending = false;
+    const res = await supabase
       .from('financial_price_items')
-      .insert({
-        organization_id: context.organization.id,
-        name,
-        billing_origin: billingOrigin,
-        insurance_id: insuranceId,
-        package_sessions_count: packageSessionsCount,
-        nominal_amount_cents: nominalCents,
-        copay_amount_cents: copayCents,
-        service_id: serviceId,
-        is_active: true,
-      })
+      .insert(insertPayload)
       .select('*')
       .single();
 
-    if (error || !data) {
+    if (res.error && res.error.code === '42703') {
+      methodPricesMigrationPending = true;
+      delete insertPayload.method_prices_cents;
+      const legacyRes = await supabase
+        .from('financial_price_items')
+        .insert(insertPayload)
+        .select('*')
+        .single();
+      if (legacyRes.error || !legacyRes.data) {
+        return NextResponse.json(
+          { error: 'Não foi possível cadastrar o item na tabela de preços.' },
+          { status: 502 }
+        );
+      }
+      data = legacyRes.data as Record<string, unknown>;
+    } else if (res.error || !res.data) {
       return NextResponse.json(
         { error: 'Não foi possível cadastrar o item na tabela de preços.' },
         { status: 502 }
       );
+    } else {
+      data = res.data as Record<string, unknown>;
     }
 
     await recordFinancialAuditEvent(supabase, {
@@ -232,11 +520,15 @@ export async function POST(req: NextRequest) {
         nominalAmountCents: nominalCents,
         packageSessionsCount,
         copayAmountCents: copayCents,
+        methodPricesCents,
       },
       sourceIp,
     });
 
-    const response = NextResponse.json({ priceItem: data }, { status: 201 });
+    const response = NextResponse.json(
+      { priceItem: data, methodPricesMigrationPending },
+      { status: 201 }
+    );
     if (session.refreshed) {
       setSessionCookies(response, req, session.accessToken, session.refreshToken);
     }
@@ -297,15 +589,32 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
+  const kind = typeof body.kind === 'string' ? body.kind : '';
   const isOwner = context.organization.owner_user_id === session.user.id;
-  if (!canUserManageFinanceCatalog(context.role, isOwner)) {
+  const isPriceKind = kind === 'price_item';
+
+  let hasActiveProf = false;
+  if (isPriceKind && !canUserManageFinanceCatalog(context.role, isOwner)) {
+    const { data: profRows } = await supabase
+      .from('professionals')
+      .select('id')
+      .eq('organization_id', context.organization.id)
+      .eq('user_id', session.user.id)
+      .limit(1);
+    hasActiveProf = Array.isArray(profRows) && profRows.length > 0;
+  }
+
+  const allowed = isPriceKind
+    ? canUserManagePriceTable(context.role, isOwner, hasActiveProf)
+    : canUserManageFinanceCatalog(context.role, isOwner);
+
+  if (!allowed) {
     return NextResponse.json(
       { error: 'Permissão negada para alterar configurações financeiras.' },
       { status: 403 }
     );
   }
 
-  const kind = typeof body.kind === 'string' ? body.kind : '';
   const sourceIp = extractSourceIp(req);
   const actorName = session.user.name || session.user.email || 'Usuário';
 
@@ -416,12 +725,49 @@ export async function PATCH(req: NextRequest) {
     if (typeof body.name === 'string' && body.name.trim().length >= 2) {
       updates.name = body.name.trim().slice(0, 140);
     }
+    if (isValidBillingOrigin(body.billingOrigin)) {
+      updates.billing_origin = body.billingOrigin;
+      if (body.billingOrigin !== 'insurance') {
+        updates.insurance_id = null;
+        updates.copay_amount_cents = 0;
+      }
+      if (body.billingOrigin !== 'particular_package') {
+        updates.package_sessions_count = 1;
+      }
+    }
+    if (
+      typeof body.insuranceId === 'string' &&
+      UUID_REGEX.test(body.insuranceId)
+    ) {
+      updates.insurance_id = body.insuranceId;
+    } else if (body.insuranceId === null) {
+      updates.insurance_id = null;
+    }
+    if (
+      typeof body.packageSessionsCount === 'number' &&
+      Number.isInteger(body.packageSessionsCount) &&
+      body.packageSessionsCount >= 1 &&
+      body.packageSessionsCount <= 200
+    ) {
+      updates.package_sessions_count = body.packageSessionsCount;
+    }
     if (body.nominalAmountCents !== undefined) {
       const val = parseNonNegativeCents(body.nominalAmountCents);
       if (val !== null) updates.nominal_amount_cents = val;
     }
+    if (body.copayAmountCents !== undefined) {
+      const val = parseNonNegativeCents(body.copayAmountCents);
+      if (val !== null) updates.copay_amount_cents = val;
+    }
+    if (body.methodPricesCents !== undefined) {
+      updates.method_prices_cents = sanitizeMethodPricesCents(
+        body.methodPricesCents
+      );
+    }
 
-    const { data, error } = await supabase
+    let data: Record<string, unknown> | null = null;
+    let methodPricesMigrationPending = false;
+    const res = await supabase
       .from('financial_price_items')
       .update(updates)
       .eq('id', body.id)
@@ -429,11 +775,30 @@ export async function PATCH(req: NextRequest) {
       .select('*')
       .single();
 
-    if (error || !data) {
+    if (res.error && res.error.code === '42703') {
+      methodPricesMigrationPending = true;
+      delete updates.method_prices_cents;
+      const legacyRes = await supabase
+        .from('financial_price_items')
+        .update(updates)
+        .eq('id', body.id)
+        .eq('organization_id', context.organization.id)
+        .select('*')
+        .single();
+      if (legacyRes.error || !legacyRes.data) {
+        return NextResponse.json(
+          { error: 'Item de tabela não encontrado.' },
+          { status: 404 }
+        );
+      }
+      data = legacyRes.data as Record<string, unknown>;
+    } else if (res.error || !res.data) {
       return NextResponse.json(
         { error: 'Item de tabela não encontrado.' },
         { status: 404 }
       );
+    } else {
+      data = res.data as Record<string, unknown>;
     }
 
     await recordFinancialAuditEvent(supabase, {
@@ -446,7 +811,7 @@ export async function PATCH(req: NextRequest) {
       sourceIp,
     });
 
-    return NextResponse.json({ priceItem: data });
+    return NextResponse.json({ priceItem: data, methodPricesMigrationPending });
   }
 
   return NextResponse.json({ error: 'Operação inválida.' }, { status: 400 });
@@ -484,7 +849,23 @@ export async function DELETE(req: NextRequest) {
   }
 
   const isOwner = context.organization.owner_user_id === session.user.id;
-  if (!canUserManageFinanceCatalog(context.role, isOwner)) {
+  let hasActiveProf = false;
+  if (kind === 'price_item' && !canUserManageFinanceCatalog(context.role, isOwner)) {
+    const { data: profRows } = await supabase
+      .from('professionals')
+      .select('id')
+      .eq('organization_id', context.organization.id)
+      .eq('user_id', session.user.id)
+      .limit(1);
+    hasActiveProf = Array.isArray(profRows) && profRows.length > 0;
+  }
+
+  const allowed =
+    kind === 'price_item'
+      ? canUserManagePriceTable(context.role, isOwner, hasActiveProf)
+      : canUserManageFinanceCatalog(context.role, isOwner);
+
+  if (!allowed) {
     return NextResponse.json({ error: 'Permissão negada.' }, { status: 403 });
   }
 

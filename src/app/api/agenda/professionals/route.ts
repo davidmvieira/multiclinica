@@ -20,6 +20,48 @@ const ALLOWED_PROF_ROLES: readonly MemberRole[] = [
   'unit_manager',
 ] as const;
 
+function parseUnitDurations(
+  raw: unknown,
+  allowedUnitIds: string[]
+): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const allowed = new Set(allowedUnitIds);
+  const out: Record<string, number> = {};
+  for (const [unitId, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (allowedUnitIds.length > 0 && !allowed.has(unitId)) continue;
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 10 && val <= 240) {
+      out[unitId] = Math.round(val);
+    }
+  }
+  return out;
+}
+
+function parseSpecialtyUnits(
+  raw: unknown,
+  allowedUnitIds: string[]
+): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const allowed = new Set(allowedUnitIds);
+  const out: Record<string, string[]> = {};
+  for (const [specId, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(val)) continue;
+    const filtered = Array.from(
+      new Set(
+        val.filter(
+          (u): u is string =>
+            typeof u === 'string' &&
+            u.trim() !== '' &&
+            (allowedUnitIds.length === 0 || allowed.has(u))
+        )
+      )
+    );
+    if (filtered.length > 0) {
+      out[specId] = filtered;
+    }
+  }
+  return out;
+}
+
 export async function POST(req: NextRequest) {
   if (!verifySameOrigin(req)) {
     return NextResponse.json(
@@ -99,6 +141,8 @@ export async function POST(req: NextRequest) {
     body.slotDurationMinutes <= 240
       ? Math.round(body.slotDurationMinutes)
       : 60;
+  const unitDurations = parseUnitDurations(body.unitDurations, unitIds);
+  const specialtyUnits = parseSpecialtyUnits(body.specialtyUnits, unitIds);
   const requestedRole: MemberRole =
     typeof body.memberRole === 'string' &&
     (ALLOWED_PROF_ROLES as readonly string[]).includes(body.memberRole)
@@ -403,24 +447,44 @@ export async function POST(req: NextRequest) {
 
   if (unitIds.length > 0) {
     try {
-      await supabase.from('professional_units').insert(
+      const { error: puErr } = await supabase.from('professional_units').insert(
         unitIds.map((unit_id) => ({
           professional_id: prof!.id,
           unit_id,
+          default_duration_minutes: unitDurations[unit_id] ?? slotDuration,
         }))
       );
+      if (puErr && puErr.code === '42703') {
+        await supabase.from('professional_units').insert(
+          unitIds.map((unit_id) => ({
+            professional_id: prof!.id,
+            unit_id,
+          }))
+        );
+      }
     } catch {
       // Non-blocking if professional_units table not created yet
     }
   }
 
   if (specialtyIds.length > 0) {
-    await supabase.from('professional_specialties').insert(
-      specialtyIds.map((specialty_id) => ({
-        professional_id: prof!.id,
-        specialty_id,
-      }))
-    );
+    const { error: psErr } = await supabase
+      .from('professional_specialties')
+      .insert(
+        specialtyIds.map((specialty_id) => ({
+          professional_id: prof!.id,
+          specialty_id,
+          unit_ids: specialtyUnits[specialty_id] ?? unitIds,
+        }))
+      );
+    if (psErr && psErr.code === '42703') {
+      await supabase.from('professional_specialties').insert(
+        specialtyIds.map((specialty_id) => ({
+          professional_id: prof!.id,
+          specialty_id,
+        }))
+      );
+    }
   }
 
   const { data: schedule, error: schedError } = await supabase
@@ -736,6 +800,22 @@ export async function PATCH(req: NextRequest) {
     .eq('organization_id', context.organization.id)
     .eq('professional_id', id);
 
+  const resolvedSlotDuration =
+    typeof body.slotDurationMinutes === 'number' &&
+    body.slotDurationMinutes >= 10 &&
+    body.slotDurationMinutes <= 240
+      ? Math.round(body.slotDurationMinutes)
+      : null;
+
+  const parsedUnitDurations = parseUnitDurations(
+    body.unitDurations,
+    unitsToValidate
+  );
+  const parsedSpecialtyUnits = parseSpecialtyUnits(
+    body.specialtyUnits,
+    unitsToValidate
+  );
+
   if (parsedUnitIds !== null) {
     try {
       await supabase
@@ -744,12 +824,24 @@ export async function PATCH(req: NextRequest) {
         .eq('professional_id', id);
 
       if (parsedUnitIds.length > 0) {
-        await supabase.from('professional_units').insert(
-          parsedUnitIds.map((unit_id) => ({
-            professional_id: id,
-            unit_id,
-          }))
-        );
+        const { error: puErr } = await supabase
+          .from('professional_units')
+          .insert(
+            parsedUnitIds.map((unit_id) => ({
+              professional_id: id,
+              unit_id,
+              default_duration_minutes:
+                parsedUnitDurations[unit_id] ?? resolvedSlotDuration ?? null,
+            }))
+          );
+        if (puErr && puErr.code === '42703') {
+          await supabase.from('professional_units').insert(
+            parsedUnitIds.map((unit_id) => ({
+              professional_id: id,
+              unit_id,
+            }))
+          );
+        }
       }
     } catch {
       // Non-blocking if professional_units table does not exist yet
@@ -766,12 +858,25 @@ export async function PATCH(req: NextRequest) {
       .eq('professional_id', id);
 
     if (specIds.length > 0) {
-      await supabase.from('professional_specialties').insert(
-        specIds.map((specialty_id) => ({
-          professional_id: id,
-          specialty_id,
-        }))
-      );
+      const { error: psErr } = await supabase
+        .from('professional_specialties')
+        .insert(
+          specIds.map((specialty_id) => ({
+            professional_id: id,
+            specialty_id,
+            unit_ids:
+              parsedSpecialtyUnits[specialty_id] ??
+              (parsedUnitIds && parsedUnitIds.length > 0 ? parsedUnitIds : null),
+          }))
+        );
+      if (psErr && psErr.code === '42703') {
+        await supabase.from('professional_specialties').insert(
+          specIds.map((specialty_id) => ({
+            professional_id: id,
+            specialty_id,
+          }))
+        );
+      }
     }
   }
 
@@ -779,6 +884,8 @@ export async function PATCH(req: NextRequest) {
     professional: {
       ...updated,
       ...(parsedUnitIds !== null ? { unit_ids: parsedUnitIds } : {}),
+      unit_durations: parsedUnitDurations,
+      specialty_units: parsedSpecialtyUnits,
     },
   });
   if (session.refreshed) {

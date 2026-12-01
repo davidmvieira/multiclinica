@@ -172,6 +172,66 @@ export default function AppointmentModal({
     return dates;
   }, [dateStr, isEditing, recurrenceWeeks]);
 
+  const currentSchedule = useMemo(
+    () => schedules.find((s) => s.id === scheduleId) ?? null,
+    [schedules, scheduleId]
+  );
+
+  const currentProfessional = useMemo(
+    () =>
+      currentSchedule
+        ? professionals.find((p) => p.id === currentSchedule.professional_id) ??
+          null
+        : null,
+    [professionals, currentSchedule]
+  );
+
+  const availableServices = useMemo(() => {
+    const active = services.filter((s) => s.is_active !== false);
+    if (!currentSchedule) return active;
+    return active.filter((s) => {
+      if (
+        s.professional_id &&
+        s.professional_id !== currentSchedule.professional_id
+      ) {
+        return false;
+      }
+      if (
+        s.unit_id &&
+        currentSchedule.unit_id &&
+        s.unit_id !== currentSchedule.unit_id
+      ) {
+        return false;
+      }
+      if (
+        s.specialty_id &&
+        currentProfessional &&
+        currentProfessional.specialty_ids.length > 0 &&
+        !currentProfessional.specialty_ids.includes(s.specialty_id)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [services, currentSchedule, currentProfessional]);
+
+  function getScheduleDefaultDuration(schedId: string): number {
+    const sched = schedules.find((s) => s.id === schedId);
+    if (!sched) return 60;
+    const prof = professionals.find((p) => p.id === sched.professional_id);
+    if (sched.unit_id && prof?.unit_durations?.[sched.unit_id]) {
+      return prof.unit_durations[sched.unit_id];
+    }
+    return sched.slot_duration_minutes ?? 60;
+  }
+
+  function handleScheduleChange(nextSchedId: string) {
+    setScheduleId(nextSchedId);
+    if (!serviceId) {
+      setEndTime(addMinutesToTime(startTime, getScheduleDefaultDuration(nextSchedId)));
+    }
+  }
+
   function handleServiceChange(nextServiceId: string) {
     setServiceId(nextServiceId);
     const svc = services.find((s) => s.id === nextServiceId);
@@ -180,14 +240,16 @@ export default function AppointmentModal({
       if (svc.specialty_id) {
         setSpecialtyId(svc.specialty_id);
       }
+    } else {
+      setEndTime(addMinutesToTime(startTime, getScheduleDefaultDuration(scheduleId)));
     }
   }
 
   function handleStartTimeChange(nextStart: string) {
     setStartTime(nextStart);
     const svc = services.find((s) => s.id === serviceId);
-    const sched = schedules.find((s) => s.id === scheduleId);
-    const duration = svc?.duration_minutes ?? sched?.slot_duration_minutes ?? 60;
+    const duration =
+      svc?.duration_minutes ?? getScheduleDefaultDuration(scheduleId);
     setEndTime(addMinutesToTime(nextStart, duration));
   }
 
@@ -391,7 +453,7 @@ export default function AppointmentModal({
                 id="appt-schedule"
                 value={scheduleId}
                 disabled={!canManageCurrent}
-                onChange={(e) => setScheduleId(e.target.value)}
+                onChange={(e) => handleScheduleChange(e.target.value)}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 disabled:bg-slate-50"
               >
                 {schedules.map((sched) => {
@@ -490,7 +552,7 @@ export default function AppointmentModal({
                 htmlFor="appt-service"
                 className="block text-sm font-medium text-slate-700"
               >
-                Serviço / Procedimento
+                Tipo de Atendimento
               </label>
               <select
                 id="appt-service"
@@ -499,8 +561,10 @@ export default function AppointmentModal({
                 onChange={(e) => handleServiceChange(e.target.value)}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 disabled:bg-slate-50"
               >
-                <option value="">Atendimento padrão</option>
-                {services.map((svc) => (
+                <option value="">
+                  Padrão da agenda ({getScheduleDefaultDuration(scheduleId)} min)
+                </option>
+                {availableServices.map((svc) => (
                   <option key={svc.id} value={svc.id}>
                     {svc.name} ({svc.duration_minutes} min)
                   </option>
