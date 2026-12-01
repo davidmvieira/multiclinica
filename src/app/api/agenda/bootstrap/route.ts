@@ -102,9 +102,14 @@ export async function POST(req: NextRequest) {
         const detail = orgError?.message
           ? ` ([organizations:${orgError.code ?? 'ERR'}] ${orgError.message})`
           : '';
+        const hint =
+          orgError?.code === '42501'
+            ? ' Se o erro persistir, execute a Seção 10 (ou Seção 3 atualizada) do arquivo sql.md no SQL Editor do Supabase.'
+            : '';
         return NextResponse.json(
           {
-            error: `Não foi possível criar a organização clínica.${detail}`,
+            error: `Não foi possível criar a organização clínica.${detail}${hint}`,
+            code: orgError?.code === '42501' ? 'ORG_RLS_FIX_NEEDED' : undefined,
           },
           { status: 502 }
         );

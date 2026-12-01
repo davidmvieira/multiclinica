@@ -510,7 +510,10 @@ end $$;
 drop policy if exists "Org members can select organization" on public.organizations;
 create policy "Org members can select organization"
   on public.organizations for select
-  using (public.is_org_member(id));
+  using (
+    auth.uid() = owner_user_id
+    or public.is_org_member(id)
+  );
 
 drop policy if exists "Users can create own organization" on public.organizations;
 create policy "Users can create own organization"

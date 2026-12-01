@@ -658,7 +658,7 @@ begin
 end $$;
 
 drop policy if exists "Org members can select organization" on public.organizations;
-create policy "Org members can select organization" on public.organizations for select using (public.is_org_member(id));
+create policy "Org members can select organization" on public.organizations for select using (auth.uid() = owner_user_id or public.is_org_member(id));
 drop policy if exists "Users can create own organization" on public.organizations;
 create policy "Users can create own organization" on public.organizations for insert with check (auth.uid() = owner_user_id);
 drop policy if exists "Org owner can update organization" on public.organizations;
@@ -3463,6 +3463,83 @@ create policy "Finance users can insert audit events"
     public.can_manage_finance(organization_id)
     and user_id = auth.uid()
   );
+
+-- Garantir criação de clínica sem bloqueio de snapshot STABLE em INSERT ... RETURNING
+drop policy if exists "Org members can select organization" on public.organizations;
+create policy "Org members can select organization"
+  on public.organizations for select
+  using (
+    auth.uid() = owner_user_id
+    or public.is_org_member(id)
+  );
+
+drop policy if exists "Users can create own organization" on public.organizations;
+create policy "Users can create own organization"
+  on public.organizations for insert
+  with check (auth.uid() = owner_user_id);
+
+create or replace function public.create_clinic_organization(
+  clinic_name text,
+  clinic_timezone text default 'America/Sao_Paulo',
+  display_name text default 'Administrador',
+  member_email text default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid;
+  v_org_id uuid;
+  v_clean_name text;
+  v_clean_tz text;
+  v_slug text;
+begin
+  v_uid := auth.uid();
+  if v_uid is null then
+    raise exception 'Usuário não autenticado.';
+  end if;
+
+  v_clean_name := coalesce(nullif(trim(clinic_name), ''), 'Minha Clínica');
+  v_clean_tz := coalesce(nullif(trim(clinic_timezone), ''), 'America/Sao_Paulo');
+  v_slug := 'clinica-' || left(replace(v_uid::text, '-', ''), 8) || '-' || substr(md5(random()::text), 1, 6);
+
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'organizations' and column_name = 'slug'
+  ) then
+    execute 'insert into public.organizations (owner_user_id, name, slug, timezone) values ($1, $2, $3, $4) returning id'
+      into v_org_id
+      using v_uid, v_clean_name, v_slug, v_clean_tz;
+  else
+    insert into public.organizations (owner_user_id, name, timezone)
+    values (v_uid, v_clean_name, v_clean_tz)
+    returning id into v_org_id;
+  end if;
+
+  insert into public.organization_members (
+    organization_id, user_id, role, display_name, email, is_active, invite_status
+  )
+  values (
+    v_org_id,
+    v_uid,
+    'admin',
+    coalesce(nullif(trim(display_name), ''), 'Administrador'),
+    nullif(lower(trim(coalesce(member_email, ''))), ''),
+    true,
+    'active'
+  )
+  on conflict (organization_id, user_id) do update
+    set role = 'admin',
+        is_active = true,
+        invite_status = 'active';
+
+  return v_org_id;
+end;
+$$;
+
+grant execute on function public.create_clinic_organization(text, text, text, text) to authenticated;
 
 notify pgrst, 'reload schema';
 ```
