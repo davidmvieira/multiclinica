@@ -84,12 +84,57 @@ export async function POST(req: NextRequest) {
   const specialtyIds = Array.isArray(body.specialtyIds)
     ? body.specialtyIds.filter((s): s is string => typeof s === 'string')
     : [];
+  const rawSpecialtyUnits =
+    body.specialtyUnits &&
+    typeof body.specialtyUnits === 'object' &&
+    !Array.isArray(body.specialtyUnits)
+      ? (body.specialtyUnits as Record<string, unknown>)
+      : {};
+  const rawSpecialtyUnitDurations =
+    body.specialtyUnitDurations &&
+    typeof body.specialtyUnitDurations === 'object' &&
+    !Array.isArray(body.specialtyUnitDurations)
+      ? (body.specialtyUnitDurations as Record<string, unknown>)
+      : {};
+
+  const specialtyUnits: Record<string, string[]> = {};
+  for (const [spId, list] of Object.entries(rawSpecialtyUnits)) {
+    if (Array.isArray(list)) {
+      const clean = Array.from(
+        new Set(list.filter((u): u is string => typeof u === 'string' && u.trim() !== ''))
+      );
+      if (clean.length > 0) specialtyUnits[spId] = clean;
+    }
+  }
+
+  const specialtyUnitDurations: Record<string, Record<string, number>> = {};
+  for (const [spId, uMap] of Object.entries(rawSpecialtyUnitDurations)) {
+    if (uMap && typeof uMap === 'object' && !Array.isArray(uMap)) {
+      const cleanMap: Record<string, number> = {};
+      for (const [uid, val] of Object.entries(uMap as Record<string, unknown>)) {
+        if (typeof val === 'number' && Number.isFinite(val) && val >= 10 && val <= 240) {
+          cleanMap[uid] = Math.round(val);
+        }
+      }
+      if (Object.keys(cleanMap).length > 0) specialtyUnitDurations[spId] = cleanMap;
+    }
+  }
+
+  let derivedDuration: number | null = null;
+  for (const uMap of Object.values(specialtyUnitDurations)) {
+    const first = Object.values(uMap)[0];
+    if (typeof first === 'number') {
+      derivedDuration = first;
+      break;
+    }
+  }
+
   const slotDuration =
     typeof body.slotDurationMinutes === 'number' &&
     body.slotDurationMinutes >= 10 &&
     body.slotDurationMinutes <= 240
       ? Math.round(body.slotDurationMinutes)
-      : 60;
+      : derivedDuration ?? 60;
 
   if (!displayName || displayName.length < 2 || displayName.length > 120) {
     return NextResponse.json(
@@ -441,11 +486,19 @@ export async function POST(req: NextRequest) {
   // Step 4: Optionally create professional profile + independent schedule
   let createdProfessionalId: string | null = null;
   if (createProfessional) {
+    const profUnitIds = Array.from(
+      new Set([
+        ...(effectiveUnitId ? [effectiveUnitId] : []),
+        ...Object.values(specialtyUnits).flat(),
+      ])
+    );
+    const profPrimaryUnitId = profUnitIds[0] ?? effectiveUnitId;
+
     const { data: prof } = await supabase
       .from('professionals')
       .insert({
         organization_id: context.organization.id,
-        unit_id: effectiveUnitId,
+        unit_id: profPrimaryUnitId,
         user_id: resolvedUserId,
         name: displayName,
         email,
@@ -457,30 +510,73 @@ export async function POST(req: NextRequest) {
 
     if (prof) {
       createdProfessionalId = prof.id;
-      if (effectiveUnitId) {
+      if (profUnitIds.length > 0) {
         try {
-          await supabase.from('professional_units').insert({
-            professional_id: prof.id,
-            unit_id: effectiveUnitId,
-          });
+          const { error: puErr } = await supabase.from('professional_units').insert(
+            profUnitIds.map((uId) => {
+              let uDur: number | null = null;
+              for (const uMap of Object.values(specialtyUnitDurations)) {
+                if (typeof uMap[uId] === 'number') {
+                  uDur = uMap[uId];
+                  break;
+                }
+              }
+              return {
+                professional_id: prof.id,
+                unit_id: uId,
+                default_duration_minutes: uDur ?? slotDuration,
+              };
+            })
+          );
+          if (puErr && puErr.code === '42703') {
+            await supabase.from('professional_units').insert(
+              profUnitIds.map((uId) => ({
+                professional_id: prof.id,
+                unit_id: uId,
+              }))
+            );
+          }
         } catch {
           // Non-blocking if professional_units table does not exist yet
         }
       }
       if (specialtyIds.length > 0) {
-        await supabase.from('professional_specialties').insert(
-          specialtyIds.map((specialty_id) => ({
-            professional_id: prof.id,
-            specialty_id,
-          }))
-        );
+        const { error: psErr } = await supabase
+          .from('professional_specialties')
+          .insert(
+            specialtyIds.map((specialty_id) => ({
+              professional_id: prof.id,
+              specialty_id,
+              unit_ids: specialtyUnits[specialty_id] ?? profUnitIds,
+              unit_durations: specialtyUnitDurations[specialty_id] ?? {},
+            }))
+          );
+        if (psErr && psErr.code === '42703') {
+          const fallbackUnits = await supabase
+            .from('professional_specialties')
+            .insert(
+              specialtyIds.map((specialty_id) => ({
+                professional_id: prof.id,
+                specialty_id,
+                unit_ids: specialtyUnits[specialty_id] ?? profUnitIds,
+              }))
+            );
+          if (fallbackUnits.error && fallbackUnits.error.code === '42703') {
+            await supabase.from('professional_specialties').insert(
+              specialtyIds.map((specialty_id) => ({
+                professional_id: prof.id,
+                specialty_id,
+              }))
+            );
+          }
+        }
       }
 
       const { data: sched } = await supabase
         .from('schedules')
         .insert({
           organization_id: context.organization.id,
-          unit_id: effectiveUnitId,
+          unit_id: profPrimaryUnitId,
           professional_id: prof.id,
           name: `Agenda — ${displayName}`,
           slot_duration_minutes: slotDuration,

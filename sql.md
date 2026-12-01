@@ -3560,6 +3560,9 @@ alter table public.professional_units
 alter table public.professional_specialties
   add column if not exists unit_ids jsonb;
 
+alter table public.professional_specialties
+  add column if not exists unit_durations jsonb not null default '{}'::jsonb;
+
 alter table public.services
   add column if not exists unit_id uuid references public.units(id) on delete set null;
 

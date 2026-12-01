@@ -266,7 +266,7 @@ export async function GET(req: NextRequest) {
         .order('name', { ascending: true }),
       supabase
         .from('professional_specialties')
-        .select('professional_id, specialty_id, unit_ids'),
+        .select('professional_id, specialty_id, unit_ids, unit_durations'),
       supabase
         .from('professional_units')
         .select('professional_id, unit_id, default_duration_minutes'),
@@ -293,18 +293,31 @@ export async function GET(req: NextRequest) {
       professional_id: string;
       specialty_id: string;
       unit_ids?: string[] | null;
+      unit_durations?: Record<string, number> | null;
     }>;
     let profSpecsError = profSpecsExtRes.error;
     if (profSpecsError && profSpecsError.code === '42703') {
       serviceTypesMigrationPending = true;
-      const fallback = await supabase
+      const fallbackWithUnits = await supabase
         .from('professional_specialties')
-        .select('professional_id, specialty_id');
-      profSpecsError = fallback.error;
-      profSpecsRows = (fallback.data ?? []).map((row) => ({
-        ...row,
-        unit_ids: null,
-      }));
+        .select('professional_id, specialty_id, unit_ids');
+      if (fallbackWithUnits.error && fallbackWithUnits.error.code === '42703') {
+        const fallbackBasic = await supabase
+          .from('professional_specialties')
+          .select('professional_id, specialty_id');
+        profSpecsError = fallbackBasic.error;
+        profSpecsRows = (fallbackBasic.data ?? []).map((row) => ({
+          ...row,
+          unit_ids: null,
+          unit_durations: null,
+        }));
+      } else {
+        profSpecsError = fallbackWithUnits.error;
+        profSpecsRows = (fallbackWithUnits.data ?? []).map((row) => ({
+          ...row,
+          unit_durations: null,
+        }));
+      }
     }
 
     let profUnitsRows = (profUnitsExtRes.data ?? []) as Array<{
@@ -370,6 +383,10 @@ export async function GET(req: NextRequest) {
 
     const specsByProf = new Map<string, string[]>();
     const specUnitsByProf = new Map<string, Record<string, string[]>>();
+    const specUnitDurationsByProf = new Map<
+      string,
+      Record<string, Record<string, number>>
+    >();
     for (const link of profSpecsRows) {
       const list = specsByProf.get(link.professional_id) ?? [];
       list.push(link.specialty_id);
@@ -381,6 +398,25 @@ export async function GET(req: NextRequest) {
           (u): u is string => typeof u === 'string'
         );
         specUnitsByProf.set(link.professional_id, current);
+      }
+
+      if (
+        link.unit_durations &&
+        typeof link.unit_durations === 'object' &&
+        !Array.isArray(link.unit_durations)
+      ) {
+        const cleanMap: Record<string, number> = {};
+        for (const [uid, mins] of Object.entries(link.unit_durations)) {
+          if (typeof mins === 'number' && mins >= 10 && mins <= 240) {
+            cleanMap[uid] = Math.round(mins);
+          }
+        }
+        if (Object.keys(cleanMap).length > 0) {
+          const currentDurs =
+            specUnitDurationsByProf.get(link.professional_id) ?? {};
+          currentDurs[link.specialty_id] = cleanMap;
+          specUnitDurationsByProf.set(link.professional_id, currentDurs);
+        }
       }
     }
 
@@ -426,6 +462,7 @@ export async function GET(req: NextRequest) {
         unit_ids: unitIds,
         unit_durations: unitDurationsByProf.get(profId) ?? {},
         specialty_units: specUnitsByProf.get(profId) ?? {},
+        specialty_unit_durations: specUnitDurationsByProf.get(profId) ?? {},
         user_id: (prof.user_id as string | null) ?? null,
         name: String(prof.name ?? ''),
         email: (prof.email as string | null) ?? null,

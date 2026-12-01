@@ -46,6 +46,7 @@ export interface AgendaProfessional {
   unit_ids?: string[];
   unit_durations?: Record<string, number>;
   specialty_units?: Record<string, string[]>;
+  specialty_unit_durations?: Record<string, Record<string, number>>;
   user_id: string | null;
   name: string;
   email: string | null;

@@ -215,10 +215,26 @@ export default function AppointmentModal({
     });
   }, [services, currentSchedule, currentProfessional]);
 
-  function getScheduleDefaultDuration(schedId: string): number {
+  function getScheduleDefaultDuration(
+    schedId: string,
+    specId?: string
+  ): number {
     const sched = schedules.find((s) => s.id === schedId);
     if (!sched) return 60;
     const prof = professionals.find((p) => p.id === sched.professional_id);
+    if (
+      specId &&
+      sched.unit_id &&
+      prof?.specialty_unit_durations?.[specId]?.[sched.unit_id]
+    ) {
+      return prof.specialty_unit_durations[specId][sched.unit_id];
+    }
+    if (specId && prof?.specialty_unit_durations?.[specId]) {
+      const firstSpecDur = Object.values(
+        prof.specialty_unit_durations[specId]
+      )[0];
+      if (typeof firstSpecDur === 'number') return firstSpecDur;
+    }
     if (sched.unit_id && prof?.unit_durations?.[sched.unit_id]) {
       return prof.unit_durations[sched.unit_id];
     }
@@ -228,7 +244,12 @@ export default function AppointmentModal({
   function handleScheduleChange(nextSchedId: string) {
     setScheduleId(nextSchedId);
     if (!serviceId) {
-      setEndTime(addMinutesToTime(startTime, getScheduleDefaultDuration(nextSchedId)));
+      setEndTime(
+        addMinutesToTime(
+          startTime,
+          getScheduleDefaultDuration(nextSchedId, specialtyId)
+        )
+      );
     }
   }
 
@@ -241,7 +262,24 @@ export default function AppointmentModal({
         setSpecialtyId(svc.specialty_id);
       }
     } else {
-      setEndTime(addMinutesToTime(startTime, getScheduleDefaultDuration(scheduleId)));
+      setEndTime(
+        addMinutesToTime(
+          startTime,
+          getScheduleDefaultDuration(scheduleId, specialtyId)
+        )
+      );
+    }
+  }
+
+  function handleSpecialtyChange(nextSpecialtyId: string) {
+    setSpecialtyId(nextSpecialtyId);
+    if (!serviceId) {
+      setEndTime(
+        addMinutesToTime(
+          startTime,
+          getScheduleDefaultDuration(scheduleId, nextSpecialtyId)
+        )
+      );
     }
   }
 
@@ -249,7 +287,8 @@ export default function AppointmentModal({
     setStartTime(nextStart);
     const svc = services.find((s) => s.id === serviceId);
     const duration =
-      svc?.duration_minutes ?? getScheduleDefaultDuration(scheduleId);
+      svc?.duration_minutes ??
+      getScheduleDefaultDuration(scheduleId, specialtyId);
     setEndTime(addMinutesToTime(nextStart, duration));
   }
 
@@ -562,7 +601,8 @@ export default function AppointmentModal({
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 disabled:bg-slate-50"
               >
                 <option value="">
-                  Padrão da agenda ({getScheduleDefaultDuration(scheduleId)} min)
+                  Padrão da agenda (
+                  {getScheduleDefaultDuration(scheduleId, specialtyId)} min)
                 </option>
                 {availableServices.map((svc) => (
                   <option key={svc.id} value={svc.id}>
@@ -583,15 +623,23 @@ export default function AppointmentModal({
                 id="appt-specialty"
                 value={specialtyId}
                 disabled={!canManageCurrent}
-                onChange={(e) => setSpecialtyId(e.target.value)}
+                onChange={(e) => handleSpecialtyChange(e.target.value)}
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 disabled:bg-slate-50"
               >
                 <option value="">Sem vínculo específico</option>
-                {specialties.map((sp) => (
-                  <option key={sp.id} value={sp.id}>
-                    {sp.name}
-                  </option>
-                ))}
+                {specialties.map((sp) => {
+                  const unitDur =
+                    currentSchedule?.unit_id &&
+                    currentProfessional?.specialty_unit_durations?.[sp.id]?.[
+                      currentSchedule.unit_id
+                    ];
+                  return (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name}
+                      {typeof unitDur === 'number' ? ` (${unitDur} min)` : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
           </div>

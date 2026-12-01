@@ -72,18 +72,97 @@ export default function UserModal({
 
   const [createProfessional, setCreateProfessional] = useState(false);
   const [color, setColor] = useState<string>(PROFESSIONAL_COLORS[0].hex);
-  const [slotDurationMinutes, setSlotDurationMinutes] = useState(60);
-  const [specialtyIds, setSpecialtyIds] = useState<string[]>(
-    specialties[0]?.id ? [specialties[0].id] : []
-  );
+  const initialUserUnitIds = unitId
+    ? [unitId]
+    : units[0]?.id
+      ? [units[0].id]
+      : [];
+  const initialUserSpecIds = specialties[0]?.id ? [specialties[0].id] : [];
+  const [specialtyIds, setSpecialtyIds] = useState<string[]>(initialUserSpecIds);
+  const [specialtyUnits, setSpecialtyUnits] = useState<
+    Record<string, string[]>
+  >(() => {
+    const out: Record<string, string[]> = {};
+    for (const spId of initialUserSpecIds) {
+      if (initialUserUnitIds.length > 0) out[spId] = [...initialUserUnitIds];
+    }
+    return out;
+  });
+  const [specialtyUnitDurations, setSpecialtyUnitDurations] = useState<
+    Record<string, Record<string, number>>
+  >(() => {
+    const out: Record<string, Record<string, number>> = {};
+    for (const spId of initialUserSpecIds) {
+      const dMap: Record<string, number> = {};
+      for (const uId of initialUserUnitIds) {
+        dMap[uId] = 60;
+      }
+      out[spId] = dMap;
+    }
+    return out;
+  });
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function toggleSpecialty(id: string) {
-    setSpecialtyIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    const exists = specialtyIds.includes(id);
+    if (exists) {
+      setSpecialtyIds((prev) => prev.filter((item) => item !== id));
+      return;
+    }
+    setSpecialtyIds((prev) => [...prev, id]);
+    const defaultUnits = unitId
+      ? [unitId]
+      : units[0]?.id
+        ? [units[0].id]
+        : [];
+    if (defaultUnits.length > 0) {
+      setSpecialtyUnits((prev) => ({
+        ...prev,
+        [id]: prev[id]?.length ? prev[id] : defaultUnits,
+      }));
+      setSpecialtyUnitDurations((prev) => {
+        const cur = prev[id] ?? {};
+        const nextMap = { ...cur };
+        for (const uId of defaultUnits) {
+          if (nextMap[uId] === undefined) nextMap[uId] = 60;
+        }
+        return { ...prev, [id]: nextMap };
+      });
+    }
+  }
+
+  function toggleSpecialtyUnit(specId: string, uId: string) {
+    const current = specialtyUnits[specId] ?? [];
+    const exists = current.includes(uId);
+    const next = exists
+      ? current.filter((x) => x !== uId)
+      : [...current, uId];
+    setSpecialtyUnits((prev) => ({ ...prev, [specId]: next }));
+    if (!exists) {
+      setSpecialtyUnitDurations((prev) => ({
+        ...prev,
+        [specId]: {
+          ...(prev[specId] ?? {}),
+          [uId]: prev[specId]?.[uId] ?? 60,
+        },
+      }));
+    }
+  }
+
+  function setSpecialtyUnitDuration(
+    specId: string,
+    uId: string,
+    minutes: number
+  ) {
+    setSpecialtyUnitDurations((prev) => ({
+      ...prev,
+      [specId]: {
+        ...(prev[specId] ?? {}),
+        [uId]: minutes,
+      },
+    }));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -103,6 +182,43 @@ export default function UserModal({
     if (!isEditing && password && password.length < 6) {
       setError('A senha inicial deve ter pelo menos 6 caracteres.');
       return;
+    }
+
+    if (!isEditing && createProfessional && units.length > 0) {
+      for (const spId of specialtyIds) {
+        if ((specialtyUnits[spId] ?? []).length === 0) {
+          const spName =
+            specialties.find((s) => s.id === spId)?.name ?? 'selecionada';
+          setError(
+            `Selecione ao menos uma unidade para a especialidade "${spName}".`
+          );
+          return;
+        }
+      }
+    }
+
+    const cleanedSpecialtyUnits: Record<string, string[]> = {};
+    const cleanedSpecialtyUnitDurations: Record<
+      string,
+      Record<string, number>
+    > = {};
+    let derivedSlotDuration = 60;
+    let foundFirstDuration = false;
+    for (const spId of specialtyIds) {
+      const spUnits = specialtyUnits[spId] ?? [];
+      if (spUnits.length > 0) {
+        cleanedSpecialtyUnits[spId] = spUnits;
+        const dMap: Record<string, number> = {};
+        for (const uId of spUnits) {
+          const mins = specialtyUnitDurations[spId]?.[uId] ?? 60;
+          dMap[uId] = mins;
+          if (!foundFirstDuration) {
+            derivedSlotDuration = mins;
+            foundFirstDuration = true;
+          }
+        }
+        cleanedSpecialtyUnitDurations[spId] = dMap;
+      }
     }
 
     setSubmitting(true);
@@ -129,8 +245,10 @@ export default function UserModal({
                 unitId: unitId || null,
                 createProfessional,
                 color,
-                slotDurationMinutes,
+                slotDurationMinutes: derivedSlotDuration,
                 specialtyIds,
+                specialtyUnits: cleanedSpecialtyUnits,
+                specialtyUnitDurations: cleanedSpecialtyUnitDurations,
               }
         ),
       });
@@ -385,58 +503,33 @@ export default function UserModal({
 
               {createProfessional && (
                 <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label
-                        htmlFor="user-prof-slot"
-                        className="block text-xs font-medium text-slate-700"
-                      >
-                        Duração padrão da sessão
-                      </label>
-                      <select
-                        id="user-prof-slot"
-                        value={slotDurationMinutes}
-                        onChange={(e) =>
-                          setSlotDurationMinutes(Number(e.target.value))
-                        }
-                        className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600"
-                      >
-                        {[30, 45, 50, 60, 90].map((min) => (
-                          <option key={min} value={min}>
-                            {min} minutos
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <span className="block text-xs font-medium text-slate-700">
-                        Cor na grade
-                      </span>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {PROFESSIONAL_COLORS.map((c) => {
-                          const selected =
-                            color.toLowerCase() === c.hex.toLowerCase();
-                          return (
-                            <button
-                              key={c.hex}
-                              type="button"
-                              onClick={() => setColor(c.hex)}
-                              title={c.name}
-                              className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border transition ${
-                                selected
-                                  ? 'border-slate-900 ring-1 ring-slate-900'
-                                  : 'border-slate-200 hover:border-slate-400'
-                              }`}
-                            >
-                              <span
-                                className={`h-4 w-4 rounded-sm ${c.accent}`}
-                                aria-hidden="true"
-                              />
-                            </button>
-                          );
-                        })}
-                      </div>
+                  <div>
+                    <span className="block text-xs font-medium text-slate-700">
+                      Cor na grade
+                    </span>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {PROFESSIONAL_COLORS.map((c) => {
+                        const selected =
+                          color.toLowerCase() === c.hex.toLowerCase();
+                        return (
+                          <button
+                            key={c.hex}
+                            type="button"
+                            onClick={() => setColor(c.hex)}
+                            title={c.name}
+                            className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border transition ${
+                              selected
+                                ? 'border-slate-900 ring-1 ring-slate-900'
+                                : 'border-slate-200 hover:border-slate-400'
+                            }`}
+                          >
+                            <span
+                              className={`h-4 w-4 rounded-sm ${c.accent}`}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -470,6 +563,87 @@ export default function UserModal({
                           );
                         })}
                       </div>
+                    </div>
+                  )}
+
+                  {units.length > 0 && specialtyIds.length > 0 && (
+                    <div className="space-y-2.5">
+                      <span className="block text-xs font-medium text-slate-700">
+                        Unidades de atendimento e tempo padrão
+                      </span>
+                      {specialties
+                        .filter((sp) => specialtyIds.includes(sp.id))
+                        .map((sp) => {
+                          const selectedUnits = specialtyUnits[sp.id] ?? [];
+                          return (
+                            <div
+                              key={sp.id}
+                              className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5"
+                            >
+                              <span className="block text-xs font-semibold text-slate-800">
+                                {sp.name}
+                              </span>
+                              <div className="space-y-1.5">
+                                {units.map((u) => {
+                                  const checked = selectedUnits.includes(u.id);
+                                  const unitMin =
+                                    specialtyUnitDurations[sp.id]?.[u.id] ?? 60;
+                                  return (
+                                    <div
+                                      key={`${sp.id}-${u.id}`}
+                                      className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                                        checked
+                                          ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
+                                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      <label className="flex flex-1 cursor-pointer items-center gap-2 min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          onChange={() =>
+                                            toggleSpecialtyUnit(sp.id, u.id)
+                                          }
+                                          className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                                        />
+                                        <span className="truncate font-medium">
+                                          {u.name}
+                                        </span>
+                                      </label>
+                                      {checked && (
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="text-[11px] text-slate-600">
+                                            Padrão:
+                                          </span>
+                                          <select
+                                            aria-label={`Duração padrão de ${sp.name} na unidade ${u.name}`}
+                                            value={unitMin}
+                                            onChange={(e) =>
+                                              setSpecialtyUnitDuration(
+                                                sp.id,
+                                                u.id,
+                                                Number(e.target.value)
+                                              )
+                                            }
+                                            className="h-7 rounded-md border border-emerald-300 bg-white px-2 font-mono text-xs tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                                          >
+                                            {[15, 20, 30, 40, 45, 50, 60, 90, 120].map(
+                                              (min) => (
+                                                <option key={min} value={min}>
+                                                  {min} min
+                                                </option>
+                                              )
+                                            )}
+                                          </select>
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
                     </div>
                   )}
                 </div>

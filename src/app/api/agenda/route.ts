@@ -125,7 +125,7 @@ export async function GET(req: NextRequest) {
         .order('created_at', { ascending: true }),
       supabase
         .from('professional_specialties')
-        .select('professional_id, specialty_id, unit_ids'),
+        .select('professional_id, specialty_id, unit_ids, unit_durations'),
       supabase
         .from('professional_units')
         .select('professional_id, unit_id, default_duration_minutes'),
@@ -191,13 +191,29 @@ export async function GET(req: NextRequest) {
         professional_id: string;
         specialty_id: string;
         unit_ids?: string[] | null;
+        unit_durations?: Record<string, number> | null;
       }> | null;
       error: typeof profSpecRes.error;
-    } = profSpecRes;
+    } = profSpecRes as {
+      data: Array<{
+        professional_id: string;
+        specialty_id: string;
+        unit_ids?: string[] | null;
+        unit_durations?: Record<string, number> | null;
+      }> | null;
+      error: typeof profSpecRes.error;
+    };
     if (profSpecRes.error && profSpecRes.error.code === '42703') {
-      resolvedProfSpecsRes = await supabase
+      const withUnits = await supabase
         .from('professional_specialties')
-        .select('professional_id, specialty_id');
+        .select('professional_id, specialty_id, unit_ids');
+      if (withUnits.error && withUnits.error.code === '42703') {
+        resolvedProfSpecsRes = await supabase
+          .from('professional_specialties')
+          .select('professional_id, specialty_id');
+      } else {
+        resolvedProfSpecsRes = withUnits;
+      }
     }
 
     let resolvedProfUnitsRes: {
@@ -263,9 +279,14 @@ export async function GET(req: NextRequest) {
       professional_id: string;
       specialty_id: string;
       unit_ids?: string[] | null;
+      unit_durations?: Record<string, number> | null;
     }>;
     const specsByProf = new Map<string, string[]>();
     const specUnitsByProf = new Map<string, Record<string, string[]>>();
+    const specUnitDurationsByProf = new Map<
+      string,
+      Record<string, Record<string, number>>
+    >();
     for (const link of specLinks) {
       const list = specsByProf.get(link.professional_id) ?? [];
       list.push(link.specialty_id);
@@ -277,6 +298,25 @@ export async function GET(req: NextRequest) {
           (u): u is string => typeof u === 'string'
         );
         specUnitsByProf.set(link.professional_id, current);
+      }
+
+      if (
+        link.unit_durations &&
+        typeof link.unit_durations === 'object' &&
+        !Array.isArray(link.unit_durations)
+      ) {
+        const cleanMap: Record<string, number> = {};
+        for (const [uid, mins] of Object.entries(link.unit_durations)) {
+          if (typeof mins === 'number' && mins >= 10 && mins <= 240) {
+            cleanMap[uid] = Math.round(mins);
+          }
+        }
+        if (Object.keys(cleanMap).length > 0) {
+          const currentDurs =
+            specUnitDurationsByProf.get(link.professional_id) ?? {};
+          currentDurs[link.specialty_id] = cleanMap;
+          specUnitDurationsByProf.set(link.professional_id, currentDurs);
+        }
       }
     }
 
@@ -315,6 +355,7 @@ export async function GET(req: NextRequest) {
           unit_ids: unitIds,
           unit_durations: unitDurationsByProf.get(p.id) ?? {},
           specialty_units: specUnitsByProf.get(p.id) ?? {},
+          specialty_unit_durations: specUnitDurationsByProf.get(p.id) ?? {},
           specialty_ids: specsByProf.get(p.id) ?? [],
         };
       });

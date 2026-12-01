@@ -1446,15 +1446,28 @@ export default function SettingsWorkspace() {
                             {(() => {
                               const baseDur =
                                 prof.schedule?.slot_duration_minutes ?? 60;
-                              const unitDurEntries = profUnitIds
-                                .map((uid) => ({
-                                  unitName: unitMap.get(uid)?.name,
-                                  min: prof.unit_durations?.[uid] ?? baseDur,
-                                }))
-                                .filter((e) => e.unitName);
+                              const collectedMins: number[] = [];
+                              if (prof.specialty_unit_durations) {
+                                for (const uMap of Object.values(
+                                  prof.specialty_unit_durations
+                                )) {
+                                  for (const mins of Object.values(uMap)) {
+                                    if (typeof mins === 'number') {
+                                      collectedMins.push(mins);
+                                    }
+                                  }
+                                }
+                              }
+                              if (collectedMins.length === 0) {
+                                for (const uid of profUnitIds) {
+                                  collectedMins.push(
+                                    prof.unit_durations?.[uid] ?? baseDur
+                                  );
+                                }
+                              }
                               const distinctMins = Array.from(
-                                new Set(unitDurEntries.map((e) => e.min))
-                              );
+                                new Set(collectedMins)
+                              ).sort((a, b) => a - b);
                               if (distinctMins.length > 1) {
                                 return distinctMins
                                   .map((m) => `${m}m`)
