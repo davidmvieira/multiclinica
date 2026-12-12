@@ -120,14 +120,14 @@ export default function PatientsWorkspace() {
       const res = await fetch('/api/settings/sql?section=7');
       const data = await res.json();
       if (!res.ok || !data.sql) {
-        setError('Consulte a Seção 7 do arquivo sql.md no repositório.');
+        setError('Não foi possível obter o script técnico de atualização.');
         return;
       }
       await navigator.clipboard.writeText(data.sql);
       setCopiedSql(true);
       setTimeout(() => setCopiedSql(false), 3000);
     } catch {
-      setError('Não foi possível copiar o script SQL da Seção 7.');
+      setError('Não foi possível copiar o script de atualização automaticamente.');
     }
   }
 
@@ -268,47 +268,48 @@ export default function PatientsWorkspace() {
         </div>
       </section>
 
-      {/* Optional Migration Section 7 Alert */}
+      {/* Discreet system update alert */}
       {payload?.migrationPending && (
-        <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2.5 text-sm text-amber-950">
-            <Database
-              className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
-              aria-hidden="true"
-            />
-            <div>
-              <p className="font-semibold">
-                Atualização SQL necessária no Supabase (Seção 7 do sql.md)
-              </p>
-              <p className="mt-0.5 text-xs text-amber-900">
-                Execute a Seção 7 para habilitar verificação única de CPF,
-                contato de emergência, auditoria cadastral e prontuário
-                longitudinal imutável.
-              </p>
-            </div>
-          </div>
+        <details className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-950">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold">
+            <span className="flex items-center gap-2">
+              <Database
+                className="h-4 w-4 shrink-0 text-amber-700"
+                aria-hidden="true"
+              />
+              Atualização de recursos disponível para Pacientes e Prontuário
+            </span>
+            <span className="text-xs font-medium text-amber-800 underline">
+              Opções técnicas
+            </span>
+          </summary>
 
-          <button
-            type="button"
-            onClick={() => void handleCopySection7Sql()}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-50 whitespace-nowrap shrink-0"
-          >
-            {copiedSql ? (
-              <>
-                <Check
-                  className="h-3.5 w-3.5 text-emerald-600"
-                  aria-hidden="true"
-                />
-                SQL copiado
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                Copiar SQL da Seção 7
-              </>
-            )}
-          </button>
-        </div>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-amber-200/80 pt-2.5 text-xs text-amber-900">
+            <span>
+              Habilita validação única de CPF, contato de emergência, auditoria cadastral e prontuário longitudinal imutável.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCopySection7Sql()}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-50 whitespace-nowrap shrink-0"
+            >
+              {copiedSql ? (
+                <>
+                  <Check
+                    className="h-3.5 w-3.5 text-emerald-600"
+                    aria-hidden="true"
+                  />
+                  Script copiado
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copiar script técnico
+                </>
+              )}
+            </button>
+          </div>
+        </details>
       )}
 
       {limitReached && (

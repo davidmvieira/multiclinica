@@ -144,10 +144,23 @@ export async function GET(
     rectsRes,
     medRecordsRes,
   ] = await Promise.all([
-    supabase
-      .from('professionals')
-      .select('id, user_id, name, council_number')
-      .eq('organization_id', context.organization.id),
+    (async () => {
+      const res = await supabase
+        .from('professionals')
+        .select('id, user_id, name, council_number, logo_url')
+        .eq('organization_id', context.organization.id);
+      if (res.error && res.error.code === '42703') {
+        const fallback = await supabase
+          .from('professionals')
+          .select('id, user_id, name, council_number')
+          .eq('organization_id', context.organization.id);
+        return {
+          ...fallback,
+          data: (fallback.data ?? []).map((p) => ({ ...p, logo_url: null })),
+        };
+      }
+      return res;
+    })(),
     supabase
       .from('units')
       .select('id, name')
@@ -380,6 +393,7 @@ export async function GET(
       name: issuerName,
       email: session.user.email,
       councilNumber: issuerCouncil,
+      logoUrl: (actorProf?.logo_url as string | null) ?? null,
       sourceIp,
     },
     organization: context.organization,

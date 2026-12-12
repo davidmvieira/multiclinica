@@ -21,6 +21,7 @@ export interface AgendaOrganization {
   owner_user_id: string;
   name: string;
   timezone: string;
+  logo_url?: string | null;
 }
 
 export interface AgendaUnit {
@@ -51,6 +52,7 @@ export interface AgendaProfessional {
   name: string;
   email: string | null;
   color: string;
+  logo_url?: string | null;
   is_active: boolean;
   specialty_ids: string[];
 }

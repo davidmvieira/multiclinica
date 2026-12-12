@@ -9,6 +9,7 @@ import {
   setSessionCookies,
   verifySameOrigin,
 } from '@/lib/auth/session';
+import { sanitizeLogoDataUrl } from '@/lib/branding/logo';
 import { getPlanBySlug, isValidPlanSlug } from '@/lib/plans';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import {
@@ -220,10 +221,12 @@ export async function GET(req: NextRequest) {
       unitsRows = (fallback.data ?? []).map((row) => ({ ...row, phone: null }));
     }
 
+    let logoMigrationPending = false;
+
     const profsRes = await supabase
       .from('professionals')
       .select(
-        'id, organization_id, unit_id, user_id, name, email, phone, council_number, color, is_active'
+        'id, organization_id, unit_id, user_id, name, email, phone, council_number, color, logo_url, is_active'
       )
       .eq('organization_id', orgId)
       .order('created_at', { ascending: true });
@@ -235,18 +238,37 @@ export async function GET(req: NextRequest) {
     let profsError = profsRes.error;
 
     if (profsError && profsError.code === '42703') {
-      settingsMigrationPending = true;
-      const fallback = await supabase
+      const fallbackWithExtra = await supabase
         .from('professionals')
-        .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+        .select(
+          'id, organization_id, unit_id, user_id, name, email, phone, council_number, color, is_active'
+        )
         .eq('organization_id', orgId)
         .order('created_at', { ascending: true });
-      profsError = fallback.error;
-      profsRows = (fallback.data ?? []).map((row) => ({
-        ...row,
-        phone: null,
-        council_number: null,
-      }));
+
+      if (fallbackWithExtra.error && fallbackWithExtra.error.code === '42703') {
+        settingsMigrationPending = true;
+        logoMigrationPending = true;
+        const fallbackBasic = await supabase
+          .from('professionals')
+          .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+          .eq('organization_id', orgId)
+          .order('created_at', { ascending: true });
+        profsError = fallbackBasic.error;
+        profsRows = (fallbackBasic.data ?? []).map((row) => ({
+          ...row,
+          phone: null,
+          council_number: null,
+          logo_url: null,
+        }));
+      } else {
+        logoMigrationPending = true;
+        profsError = fallbackWithExtra.error;
+        profsRows = (fallbackWithExtra.data ?? []).map((row) => ({
+          ...row,
+          logo_url: null,
+        }));
+      }
     }
 
     let serviceTypesMigrationPending = false;
@@ -469,6 +491,7 @@ export async function GET(req: NextRequest) {
         phone: (prof.phone as string | null) ?? null,
         council_number: (prof.council_number as string | null) ?? null,
         color: String(prof.color ?? '#059669'),
+        logo_url: (prof.logo_url as string | null) ?? null,
         is_active: prof.is_active !== false,
         specialty_ids: specsByProf.get(profId) ?? [],
         schedule: sched
@@ -517,6 +540,7 @@ export async function GET(req: NextRequest) {
       needsBootstrap: false,
       settingsMigrationPending,
       serviceTypesMigrationPending,
+      logoMigrationPending,
       members,
       units: unitsRows as unknown as SettingsUnit[],
       professionals,
@@ -626,12 +650,52 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const { data: updated, error } = await supabase
+  const hasLogoField = Object.prototype.hasOwnProperty.call(body, 'logoUrl');
+  let sanitizedLogo: string | null | undefined = undefined;
+  if (hasLogoField) {
+    const check = sanitizeLogoDataUrl(body.logoUrl);
+    if (!check.valid) {
+      return NextResponse.json(
+        { error: check.error ?? 'Imagem de logotipo inválida.' },
+        { status: 400 }
+      );
+    }
+    sanitizedLogo = check.value;
+  }
+
+  const updatePayload: Record<string, unknown> = { name, timezone };
+  if (sanitizedLogo !== undefined) {
+    updatePayload.logo_url = sanitizedLogo;
+  }
+
+  let { data: updated, error } = await supabase
     .from('organizations')
-    .update({ name, timezone })
+    .update(updatePayload)
     .eq('id', context.organization.id)
-    .select('id, owner_user_id, name, timezone')
+    .select('id, owner_user_id, name, timezone, logo_url')
     .single();
+
+  if (error && error.code === '42703' && sanitizedLogo !== undefined) {
+    return NextResponse.json(
+      {
+        error:
+          'A coluna de logotipo ainda não foi criada no banco de dados. Aplique a atualização da Seção 12 em Configurações → Clínica e plano.',
+        code: 'LOGO_MIGRATION_PENDING',
+      },
+      { status: 409 }
+    );
+  }
+
+  if (error && error.code === '42703') {
+    const fallback = await supabase
+      .from('organizations')
+      .update({ name, timezone })
+      .eq('id', context.organization.id)
+      .select('id, owner_user_id, name, timezone')
+      .single();
+    updated = fallback.data ? { ...fallback.data, logo_url: null } : null;
+    error = fallback.error;
+  }
 
   if (error || !updated) {
     return NextResponse.json(

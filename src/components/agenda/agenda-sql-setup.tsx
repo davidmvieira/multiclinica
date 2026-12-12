@@ -44,7 +44,7 @@ export default function AgendaSqlSetup({
       if (!res.ok || !data.sql) {
         setError(
           data.error ??
-            'Copie o SQL da Seção 3 do arquivo sql.md no repositório.'
+            'Não foi possível obter o script técnico de instalação.'
         );
         setCopyState('idle');
         return;
@@ -53,7 +53,7 @@ export default function AgendaSqlSetup({
       setCopyState('copied');
       setTimeout(() => setCopyState('idle'), 3000);
     } catch {
-      setError('Não foi possível copiar automaticamente. Consulte sql.md.');
+      setError('Não foi possível copiar o script automaticamente.');
       setCopyState('idle');
     }
   }
@@ -102,15 +102,12 @@ export default function AgendaSqlSetup({
           </div>
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-bold text-slate-900">
-              Configuração do banco para Agenda Multiprofissional
+              Preparação inicial da base da clínica
             </h1>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-              As tabelas da agenda multiprofissional ainda não foram aplicadas no
-              seu projeto Supabase. Execute o script da{' '}
-              <span className="font-mono font-medium text-slate-800">
-                Seção 3 do arquivo sql.md
-              </span>{' '}
-              no SQL Editor do Supabase e clique em verificar.
+              A estrutura inicial do módulo clínico ainda precisa ser ativada pelo
+              administrador técnico do sistema. Depois da ativação, clique em
+              verificar novamente.
             </p>
 
             {error && (
@@ -125,38 +122,45 @@ export default function AgendaSqlSetup({
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={handleCopySql}
-                disabled={copyState === 'copying'}
-                className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
-              >
-                {copyState === 'copied' ? (
-                  <>
-                    <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                    SQL copiado
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-4 w-4 text-slate-600" aria-hidden="true" />
-                    Copiar SQL da Agenda
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
                 onClick={handleVerifyTables}
                 disabled={checking}
-                className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
               >
                 <RefreshCw
                   className={`h-4 w-4 ${checking ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
-                {checking
-                  ? 'Verificando...'
-                  : 'Verificar tabelas no Supabase'}
+                {checking ? 'Verificando...' : 'Verificar novamente'}
               </button>
             </div>
+
+            <details className="mt-5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
+              <summary className="cursor-pointer font-semibold text-slate-800">
+                Detalhes técnicos para administrador de sistema
+              </summary>
+              <p className="mt-2 leading-relaxed">
+                Aplique o script inicial da base de agendas (Seção 3) e clique em
+                verificar.
+              </p>
+              <button
+                type="button"
+                onClick={handleCopySql}
+                disabled={copyState === 'copying'}
+                className="mt-3 inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
+              >
+                {copyState === 'copied' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                    Script copiado
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
+                    Copiar script inicial
+                  </>
+                )}
+              </button>
+            </details>
           </div>
         </div>
       </section>
@@ -171,12 +175,11 @@ export default function AgendaSqlSetup({
         </div>
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-bold text-slate-900">
-            Inicializar estrutura da clínica
+            Configure sua clínica para começar
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-            Suas tabelas estão prontas. Crie sua organização clínica e unidade
-            principal para liberar agendas independentes e visão geral
-            consolidada.
+            Informe o nome da clínica ou consultório. Em seguida, você poderá
+            enviar seu logotipo, ajustar unidades, equipe e tipos de atendimento.
           </p>
 
           <p className="mt-2 font-mono text-xs text-slate-500 tabular-nums">
@@ -199,7 +202,7 @@ export default function AgendaSqlSetup({
               htmlFor="clinic-name"
               className="block text-sm font-medium text-slate-700"
             >
-              Nome da clínica
+              Nome da clínica ou consultório
             </label>
             <input
               id="clinic-name"
@@ -226,23 +229,23 @@ export default function AgendaSqlSetup({
               type="button"
               onClick={() => handleBootstrap(true)}
               disabled={loadingMode !== null}
-              className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+              className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
             >
               <Sparkles className="h-4 w-4" aria-hidden="true" />
               {loadingMode === 'starter'
                 ? 'Criando equipe e horários...'
-                : 'Inicializar com equipe e horários de exemplo'}
+                : 'Começar com equipe e horários de exemplo'}
             </button>
 
             <button
               type="button"
               onClick={() => handleBootstrap(false)}
               disabled={loadingMode !== null}
-              className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+              className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
             >
               {loadingMode === 'empty'
                 ? 'Inicializando...'
-                : 'Inicializar clínica vazia'}
+                : 'Começar clínica do zero'}
             </button>
           </div>
         </div>

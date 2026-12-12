@@ -227,7 +227,7 @@ export default function FinanceiroWorkspace() {
         setTimeout(() => setCopiedSql(false), 3000);
       }
     } catch {
-      setError('Não foi possível copiar o SQL automaticamente. Consulte sql.md.');
+      setError('Não foi possível copiar o script de atualização automaticamente.');
     }
   }
 
@@ -241,7 +241,7 @@ export default function FinanceiroWorkspace() {
         setTimeout(() => setCopiedSql11(false), 3000);
       }
     } catch {
-      setError('Não foi possível copiar o SQL da Seção 11. Consulte sql.md.');
+      setError('Não foi possível copiar o script de atualização automaticamente.');
     }
   }
 
@@ -812,11 +812,11 @@ export default function FinanceiroWorkspace() {
                               {charge.invoice_todo_id && (
                                 <Link
                                   href="/dashboard"
-                                  title="Ver lembrete na lista de afazeres (Todo)"
+                                  title="Ver lembrete de nota fiscal no painel inicial"
                                   className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 underline hover:text-emerald-700"
                                 >
                                   <ListTodo className="h-3 w-3" />
-                                  Todo #{charge.invoice_todo_id}
+                                  Ver lembrete no painel
                                 </Link>
                               )}
                             </div>
@@ -988,53 +988,55 @@ export default function FinanceiroWorkspace() {
 
   return (
     <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-      {/* Migration banner when Section 10 isn't executed yet */}
+      {/* Migration banner when financial tables aren't initialized yet */}
       {payload.migrationPending && (
-        <section className="rounded-xl border border-amber-200 bg-amber-50 p-5">
+        <section className="rounded-xl border border-amber-200 bg-amber-50 p-5 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-start gap-3">
               <Database className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
               <div>
                 <h2 className="text-sm font-bold text-amber-950">
-                  Migração do Módulo Financeiro pendente no Supabase (Seção 10)
+                  Módulo Financeiro aguardando ativação no banco de dados
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-amber-900">
-                  As tabelas operacionais do financeiro ainda não foram criadas no seu banco. Copie e execute a{' '}
-                  <span className="font-mono font-semibold">
-                    Seção 10 do arquivo sql.md
-                  </span>{' '}
-                  no SQL Editor do Supabase para liberar cobranças, baixas, pacotes, convênios e o bloqueio LGPD de dados clínicos.
+                  Para registrar cobranças, baixas, pacotes, convênios e garantir o sigilo financeiro/clínico, o administrador técnico deve aplicar o script de ativação do módulo.
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => loadWorkspace(period)}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-700 px-3 text-xs font-semibold text-white hover:bg-amber-800"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Verificar novamente
+            </button>
+          </div>
+          <details className="rounded-lg border border-amber-200 bg-white/80 px-3.5 py-2 text-xs text-amber-950">
+            <summary className="cursor-pointer font-semibold">
+              Opções técnicas para o administrador
+            </summary>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <span>Copie e execute o script de criação das tabelas financeiras.</span>
               <button
                 type="button"
                 onClick={handleCopySection10Sql}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
               >
                 {copiedSql ? (
                   <>
                     <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    SQL copiado
+                    Script copiado
                   </>
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" />
-                    Copiar SQL (Seção 10)
+                    Copiar script financeiro
                   </>
                 )}
               </button>
-              <button
-                type="button"
-                onClick={() => loadWorkspace(period)}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-700 px-3 text-xs font-semibold text-white hover:bg-amber-800"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Verificar novamente
-              </button>
             </div>
-          </div>
+          </details>
         </section>
       )}
 
@@ -1399,28 +1401,33 @@ export default function FinanceiroWorkspace() {
       {activeTab === 'catalog' && (
         <section className="space-y-6">
           {methodPricesMigrationPending && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-              <span>
-                Para salvar valores diferenciados por modalidade (Pix, Débito, Crédito), execute a <strong>Seção 11 do sql.md</strong> no Supabase.
-              </span>
-              <button
-                type="button"
-                onClick={handleCopySection11Sql}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
-              >
-                {copiedSql11 ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    SQL copiado
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    Copiar SQL (Seção 11)
-                  </>
-                )}
-              </button>
-            </div>
+            <details className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+              <summary className="cursor-pointer font-semibold">
+                Atualização de tabela de valores por modalidade disponível
+              </summary>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                <span>
+                  Para salvar preços diferenciados por forma de pagamento (Pix, Débito, Crédito), solicite ao administrador a execução do script de modalidades.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopySection11Sql}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  {copiedSql11 ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      Script copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copiar script técnico
+                    </>
+                  )}
+                </button>
+              </div>
+            </details>
           )}
 
           {!payload.canManageCatalog && (

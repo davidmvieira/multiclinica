@@ -407,8 +407,8 @@ export default function UserModal({
               </div>
               <p className="mt-1.5 text-xs text-slate-500">
                 {hasServiceRole
-                  ? 'Com senha preenchida, a conta será criada e confirmada na hora no Supabase Auth.'
-                  : 'Se informar uma senha, a conta será criada no Supabase Auth. Sem senha, o usuário fica pré-cadastrado e é vinculado automaticamente ao entrar com este e-mail.'}
+                  ? 'Com senha preenchida, a conta será criada e ativada imediatamente para acesso.'
+                  : 'Se informar uma senha, a conta já será criada. Sem senha, o usuário fica pré-cadastrado e é vinculado automaticamente ao entrar com este e-mail.'}
               </p>
             </div>
           )}

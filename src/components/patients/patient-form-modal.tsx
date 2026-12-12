@@ -16,6 +16,23 @@ import type {
   PatientRecord,
 } from '@/types/patients';
 
+function formatBrPhone(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 11);
+  if (digits.length === 0) return '';
+  if (digits.length <= 2) return `(${digits}`;
+  if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+  if (digits.length <= 10) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  }
+  return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+}
+
+function formatCep(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 5) return digits;
+  return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+}
+
 interface PatientFormModalProps {
   patient: PatientRecord | null;
   existingPatients: PatientRecord[];
@@ -123,6 +140,8 @@ export default function PatientFormModal({
   const activeDuplicate = serverDuplicate ?? clientDuplicate;
   const cpfInvalid =
     !hasNoCpf && cpfDigits.length === 11 && !isValidCpf(cpfDigits);
+  const emailInvalid =
+    email.trim().length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -143,6 +162,11 @@ export default function PatientFormModal({
       setError(
         `Já existe um paciente cadastrado com este CPF nesta clínica (${activeDuplicate.name}).`
       );
+      return;
+    }
+
+    if (emailInvalid) {
+      setError('Confira o formato do e-mail informado.');
       return;
     }
 
@@ -516,7 +540,7 @@ export default function PatientFormModal({
                   type="tel"
                   maxLength={32}
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => setPhone(formatBrPhone(e.target.value))}
                   placeholder="(11) 99999-0000"
                   className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 outline-none focus:border-emerald-600 tabular-nums"
                 />
@@ -533,7 +557,9 @@ export default function PatientFormModal({
                   type="tel"
                   maxLength={32}
                   value={secondaryPhone}
-                  onChange={(e) => setSecondaryPhone(e.target.value)}
+                  onChange={(e) =>
+                    setSecondaryPhone(formatBrPhone(e.target.value))
+                  }
                   placeholder="(11) 3333-0000"
                   className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 outline-none focus:border-emerald-600 tabular-nums"
                 />
@@ -554,6 +580,11 @@ export default function PatientFormModal({
                   placeholder="paciente@email.com"
                   className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
                 />
+                {emailInvalid && (
+                  <p className="mt-1 text-xs text-red-700">
+                    Formato de e-mail inválido.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -568,9 +599,10 @@ export default function PatientFormModal({
                 <input
                   id="patient-zip"
                   type="text"
+                  inputMode="numeric"
                   maxLength={16}
                   value={addressZip}
-                  onChange={(e) => setAddressZip(e.target.value)}
+                  onChange={(e) => setAddressZip(formatCep(e.target.value))}
                   placeholder="00000-000"
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 outline-none focus:border-emerald-600 tabular-nums"
                 />
@@ -733,7 +765,9 @@ export default function PatientFormModal({
                   type="tel"
                   maxLength={32}
                   value={emergencyContactPhone}
-                  onChange={(e) => setEmergencyContactPhone(e.target.value)}
+                  onChange={(e) =>
+                    setEmergencyContactPhone(formatBrPhone(e.target.value))
+                  }
                   placeholder="(11) 98888-0000"
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 outline-none focus:border-emerald-600 tabular-nums"
                 />
@@ -787,7 +821,10 @@ export default function PatientFormModal({
                   type="tel"
                   maxLength={32}
                   value={legalGuardianPhone}
-                  onChange={(e) => setLegalGuardianPhone(e.target.value)}
+                  onChange={(e) =>
+                    setLegalGuardianPhone(formatBrPhone(e.target.value))
+                  }
+                  placeholder="(11) 99999-0000"
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 outline-none focus:border-emerald-600 tabular-nums"
                 />
               </div>

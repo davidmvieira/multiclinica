@@ -3606,3 +3606,22 @@ end $$;
 notify pgrst, 'reload schema';
 ```
 
+---
+
+## 12. Identidade Visual — Logo da Clínica e do Profissional
+
+Permite armazenar o logotipo da clínica/empresa (`organizations.logo_url`) e o logotipo individual opcional do profissional autônomo (`professionals.logo_url`) para exibição no painel lateral, cabeçalhos clínicos e documentos oficiais exportados.
+
+> Também disponível em `supabase/migrations/202612110001_organization_and_professional_logo.sql`.
+
+```sql
+alter table public.organizations
+  add column if not exists logo_url text;
+
+alter table public.professionals
+  add column if not exists logo_url text;
+
+notify pgrst, 'reload schema';
+```
+
+

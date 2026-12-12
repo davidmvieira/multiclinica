@@ -592,7 +592,7 @@ export default function AgendaWorkspace() {
         </h1>
         <p className="mt-2 text-sm text-slate-600">
           As agendas independentes e a visão consolidada da clínica exigem uma
-          sessão autenticada no Supabase.
+          conta autenticada no sistema.
         </p>
         <a
           href="/login"

@@ -185,9 +185,7 @@ export default function PlanSettingsPanel({
               Planos da Clínica
             </h1>
             <p className="mt-1.5 text-sm text-slate-600">
-              Gerencie o plano selecionado na criação de conta e confira o SQL de
-              migração em{' '}
-              <code className="font-mono text-xs text-slate-800">sql.md</code>.
+              Gerencie o plano contratado e acompanhe a capacidade de profissionais e pacientes da clínica.
             </p>
           </div>
 
@@ -261,8 +259,8 @@ export default function PlanSettingsPanel({
                 </div>
                 <div className="text-xs text-slate-500">
                   {subscription.source === 'database'
-                    ? 'Sincronizado com public.subscriptions'
-                    : 'Salvo nos metadados do usuário'}
+                    ? 'Assinatura ativa sincronizada'
+                    : 'Configuração vinculada à conta'}
                 </div>
               </div>
             </section>
@@ -341,22 +339,18 @@ export default function PlanSettingsPanel({
           </section>
 
           {(!configured || subscription?.migration_pending) && (
-            <section className="rounded-xl border border-amber-200 bg-white p-6">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div className="space-y-1">
-                  <h2 className="text-base font-semibold text-slate-900">
-                    Migration SQL de planos e assinaturas (<code className="font-mono text-xs">sql.md</code>)
-                  </h2>
-                  <p className="text-sm text-slate-600">
-                    Execute o script abaixo no SQL Editor do Supabase para criar as
-                    tabelas <code className="font-mono text-xs">public.plans</code> e{' '}
-                    <code className="font-mono text-xs">public.subscriptions</code>.
-                  </p>
-                </div>
+            <details className="rounded-xl border border-amber-200 bg-white p-5">
+              <summary className="cursor-pointer text-sm font-semibold text-slate-900">
+                Configuração técnica de planos (administrador)
+              </summary>
+              <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-slate-600">
+                  Para persistir mudanças de plano diretamente no banco da clínica, aplique o script de assinatura.
+                </p>
                 <button
                   type="button"
                   onClick={() => void handleCopySql()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                 >
                   {copiedSql ? (
                     <>
@@ -364,17 +358,17 @@ export default function PlanSettingsPanel({
                         className="h-3.5 w-3.5 text-emerald-600"
                         aria-hidden="true"
                       />
-                      SQL copiado
+                      Script copiado
                     </>
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                      Copiar migration SQL
+                      Copiar script de planos
                     </>
                   )}
                 </button>
               </div>
-            </section>
+            </details>
           )}
         </>
       )}

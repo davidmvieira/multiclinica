@@ -120,7 +120,7 @@ export async function GET(req: NextRequest) {
         .order('name', { ascending: true }),
       supabase
         .from('professionals')
-        .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+        .select('id, organization_id, unit_id, user_id, name, email, color, logo_url, is_active')
         .eq('organization_id', orgId)
         .order('created_at', { ascending: true }),
       supabase
@@ -242,10 +242,26 @@ export async function GET(req: NextRequest) {
         .order('name', { ascending: true });
     }
 
+    let resolvedProfessionalsRes: {
+      data: Array<Record<string, unknown>> | null;
+      error: typeof professionalsRes.error;
+    } = professionalsRes;
+    if (professionalsRes.error && professionalsRes.error.code === '42703') {
+      const basicProfs = await supabase
+        .from('professionals')
+        .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+        .eq('organization_id', orgId)
+        .order('created_at', { ascending: true });
+      resolvedProfessionalsRes = {
+        ...basicProfs,
+        data: (basicProfs.data ?? []).map((p) => ({ ...p, logo_url: null })),
+      };
+    }
+
     const queryResults = [
       unitsRes,
       specialtiesRes,
-      professionalsRes,
+      resolvedProfessionalsRes,
       resolvedProfSpecsRes,
       managersRes,
       availabilityRes,
@@ -343,20 +359,22 @@ export async function GET(req: NextRequest) {
     const visibleProfIds = new Set(
       context.visibleSchedules.map((s) => s.professional_id)
     );
-    const professionals = (professionalsRes.data ?? [])
-      .filter((p) => context.isAdmin || visibleProfIds.has(p.id))
+    const professionals = (resolvedProfessionalsRes.data ?? [])
+      .filter((p) => context.isAdmin || visibleProfIds.has(String(p.id)))
       .map((p) => {
-        const extraUnits = unitsByProf.get(p.id) ?? [];
+        const pid = String(p.id);
+        const uid = (p.unit_id as string | null) ?? null;
+        const extraUnits = unitsByProf.get(pid) ?? [];
         const unitIds = Array.from(
-          new Set([...(p.unit_id ? [p.unit_id] : []), ...extraUnits])
+          new Set([...(uid ? [uid] : []), ...extraUnits])
         );
         return {
           ...p,
           unit_ids: unitIds,
-          unit_durations: unitDurationsByProf.get(p.id) ?? {},
-          specialty_units: specUnitsByProf.get(p.id) ?? {},
-          specialty_unit_durations: specUnitDurationsByProf.get(p.id) ?? {},
-          specialty_ids: specsByProf.get(p.id) ?? [],
+          unit_durations: unitDurationsByProf.get(pid) ?? {},
+          specialty_units: specUnitsByProf.get(pid) ?? {},
+          specialty_unit_durations: specUnitDurationsByProf.get(pid) ?? {},
+          specialty_ids: specsByProf.get(pid) ?? [],
         };
       });
 

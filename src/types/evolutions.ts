@@ -178,6 +178,7 @@ export interface OfficialClinicalDossierPayload {
     name: string;
     email: string;
     councilNumber: string | null;
+    logoUrl?: string | null;
     sourceIp: string;
   };
   organization: AgendaOrganization;

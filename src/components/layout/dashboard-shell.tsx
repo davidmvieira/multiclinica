@@ -18,6 +18,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { getInitials, getSafeLogoSrc } from '@/lib/branding/logo';
 import type { AgendaOrganization } from '@/types/agenda';
 import type { AuthUser } from '@/types/supabase';
 
@@ -121,21 +122,58 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
       ([route]) => pathname === route || pathname.startsWith(`${route}/`)
     )?.[1] ?? 'Painel';
 
+  const activeOrganization =
+    organizations.find((org) => org.id === activeOrgId) ??
+    organizations[0] ??
+    null;
+  const activeOrgLogo = getSafeLogoSrc(activeOrganization?.logo_url);
+
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between">
       <div>
-        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-6">
+        <div className="flex min-h-16 items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5">
           <Link
-            href="/"
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            href="/dashboard"
+            onClick={() => setMobileOpen(false)}
+            className="flex min-w-0 flex-1 items-center gap-2.5"
           >
-            Iatris
+            {activeOrgLogo ? (
+              <span className="flex h-9 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white p-1">
+                <img
+                  src={activeOrgLogo}
+                  alt={`Logo de ${activeOrganization?.name ?? 'Clínica'}`}
+                  className="max-h-full max-w-full object-contain"
+                />
+              </span>
+            ) : activeOrganization ? (
+              <span
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 font-mono text-xs font-bold text-white"
+                aria-hidden="true"
+              >
+                {getInitials(activeOrganization.name)}
+              </span>
+            ) : (
+              <span
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-sm font-bold text-white"
+                aria-hidden="true"
+              >
+                I
+              </span>
+            )}
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-bold tracking-tight text-slate-900">
+                {activeOrganization ? activeOrganization.name : 'Iatris'}
+              </span>
+              <span className="block truncate text-[11px] font-medium text-slate-500">
+                {activeOrganization ? 'Iatris Clínica' : 'Gestão clínica'}
+              </span>
+            </span>
           </Link>
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
             aria-label="Fechar menu"
-            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 lg:hidden"
+            className="rounded-md p-2 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 lg:hidden"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -151,7 +189,7 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
                 key={item.href}
                 href={item.href}
                 onClick={() => setMobileOpen(false)}
-                className={`flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors whitespace-nowrap lg:min-h-10 ${
                   isActive
                     ? 'bg-emerald-50 text-emerald-800'
                     : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900'
@@ -183,7 +221,7 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={handleLogout}
               disabled={loggingOut}
-              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-60 whitespace-nowrap"
+              className="inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-60 whitespace-nowrap"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               {loggingOut ? 'Saindo...' : 'Sair da conta'}
@@ -192,10 +230,10 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
         ) : (
           <Link
             href="/login"
-            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
+            className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
           >
             <LogIn className="h-4 w-4" aria-hidden="true" />
-            Entrar com Supabase
+            Entrar na conta
           </Link>
         )}
       </div>

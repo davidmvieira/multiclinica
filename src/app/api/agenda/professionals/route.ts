@@ -6,6 +6,7 @@ import {
   setSessionCookies,
   verifySameOrigin,
 } from '@/lib/auth/session';
+import { sanitizeLogoDataUrl } from '@/lib/branding/logo';
 import { getPlanBySlug, isValidPlanSlug } from '@/lib/plans';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import {
@@ -220,6 +221,15 @@ export async function POST(req: NextRequest) {
       ? (body.memberRole as MemberRole)
       : 'professional';
 
+  const logoCheck = sanitizeLogoDataUrl(body.logoUrl);
+  if (!logoCheck.valid) {
+    return NextResponse.json(
+      { error: logoCheck.error ?? 'Imagem de logotipo inválida.' },
+      { status: 400 }
+    );
+  }
+  const logoUrl = logoCheck.value;
+
   if (!name || name.length > 120) {
     return NextResponse.json(
       { error: 'Informe o nome do profissional (até 120 caracteres).' },
@@ -428,8 +438,9 @@ export async function POST(req: NextRequest) {
       ...baseInsert,
       ...(phone ? { phone } : {}),
       ...(councilNumber ? { council_number: councilNumber } : {}),
+      ...(logoUrl ? { logo_url: logoUrl } : {}),
     })
-    .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+    .select('id, organization_id, unit_id, user_id, name, email, color, logo_url, is_active')
     .single();
 
   if (profError && profError.code === '42703') {
@@ -438,7 +449,7 @@ export async function POST(req: NextRequest) {
       .insert(baseInsert)
       .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
       .single();
-    prof = fallback.data;
+    prof = fallback.data ? { ...fallback.data, logo_url: null } : null;
     profError = fallback.error;
   }
 
@@ -448,6 +459,8 @@ export async function POST(req: NextRequest) {
       { status: 502 }
     );
   }
+
+  let activeProf = prof;
 
   // Ensure organization_members link exists when email is provided
   if (email) {
@@ -500,13 +513,23 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const { data: refreshedProf } = await supabase
+      let { data: refreshedProf, error: refreshErr } = await supabase
         .from('professionals')
-        .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
-        .eq('id', prof.id)
+        .select('id, organization_id, unit_id, user_id, name, email, color, logo_url, is_active')
+        .eq('id', activeProf.id)
         .maybeSingle();
+      if (refreshErr && refreshErr.code === '42703') {
+        const refreshFallback = await supabase
+          .from('professionals')
+          .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+          .eq('id', activeProf.id)
+          .maybeSingle();
+        refreshedProf = refreshFallback.data
+          ? { ...refreshFallback.data, logo_url: activeProf.logo_url }
+          : null;
+      }
       if (refreshedProf) {
-        prof = refreshedProf;
+        activeProf = refreshedProf;
         if (refreshedProf.user_id) {
           resolvedUserId = refreshedProf.user_id;
         }
@@ -520,7 +543,7 @@ export async function POST(req: NextRequest) {
     try {
       const { error: puErr } = await supabase.from('professional_units').insert(
         effectiveUnitIds.map((unit_id) => ({
-          professional_id: prof!.id,
+          professional_id: activeProf.id,
           unit_id,
           default_duration_minutes: unitDurations[unit_id] ?? slotDuration,
         }))
@@ -528,7 +551,7 @@ export async function POST(req: NextRequest) {
       if (puErr && puErr.code === '42703') {
         await supabase.from('professional_units').insert(
           effectiveUnitIds.map((unit_id) => ({
-            professional_id: prof!.id,
+            professional_id: activeProf.id,
             unit_id,
           }))
         );
@@ -543,7 +566,7 @@ export async function POST(req: NextRequest) {
       .from('professional_specialties')
       .insert(
         specialtyIds.map((specialty_id) => ({
-          professional_id: prof!.id,
+          professional_id: activeProf.id,
           specialty_id,
           unit_ids: specialtyUnits[specialty_id] ?? effectiveUnitIds,
           unit_durations: specialtyUnitDurations[specialty_id] ?? {},
@@ -554,7 +577,7 @@ export async function POST(req: NextRequest) {
         .from('professional_specialties')
         .insert(
           specialtyIds.map((specialty_id) => ({
-            professional_id: prof!.id,
+            professional_id: activeProf.id,
             specialty_id,
             unit_ids: specialtyUnits[specialty_id] ?? effectiveUnitIds,
           }))
@@ -562,7 +585,7 @@ export async function POST(req: NextRequest) {
       if (fallbackWithUnits.error && fallbackWithUnits.error.code === '42703') {
         await supabase.from('professional_specialties').insert(
           specialtyIds.map((specialty_id) => ({
-            professional_id: prof!.id,
+            professional_id: activeProf.id,
             specialty_id,
           }))
         );
@@ -575,7 +598,7 @@ export async function POST(req: NextRequest) {
     .insert({
       organization_id: context.organization.id,
       unit_id: effectivePrimaryUnitId,
-      professional_id: prof.id,
+      professional_id: activeProf.id,
       name: `Agenda — ${name}`,
       slot_duration_minutes: slotDuration,
       is_active: true,
@@ -621,17 +644,17 @@ export async function POST(req: NextRequest) {
   if (email && authCreated && authConfirmed) {
     notice = `${name} foi cadastrado com conta de acesso ativa para entrar em /login.`;
   } else if (email && authCreated && !authConfirmed) {
-    notice = `${name} foi cadastrado. Caso o Supabase exija confirmação, use "Esqueci minha senha" no login ou aplique a Seção 6 do sql.md.`;
+    notice = `${name} foi cadastrado. Caso seja necessária confirmação de acesso, oriente o profissional a validar o e-mail ou redefina em Configurações.`;
   } else if (email && resolvedUserId) {
     notice = `${name} foi vinculado à conta existente (${email}) e já pode alternar entre clínicas.`;
   } else if (email) {
-    notice = `${name} foi pré-cadastrado com ${email}. Ao criar conta em /login, o vínculo com a clínica será automático.`;
+    notice = `${name} foi pré-cadastrado com ${email}. Ao criar conta na tela de login, o vínculo com a clínica será automático.`;
   }
 
   const response = NextResponse.json(
     {
       professional: {
-        ...prof,
+        ...activeProf,
         unit_ids: effectiveUnitIds,
         unit_durations: unitDurations,
         specialty_ids: specialtyIds,
@@ -839,13 +862,24 @@ export async function PATCH(req: NextRequest) {
   if (typeof body.councilNumber === 'string') {
     extraUpdate.council_number = body.councilNumber.trim().slice(0, 40) || null;
   }
+  const hasLogoField = Object.prototype.hasOwnProperty.call(body, 'logoUrl');
+  if (hasLogoField) {
+    const logoCheck = sanitizeLogoDataUrl(body.logoUrl);
+    if (!logoCheck.valid) {
+      return NextResponse.json(
+        { error: logoCheck.error ?? 'Imagem de logotipo inválida.' },
+        { status: 400 }
+      );
+    }
+    extraUpdate.logo_url = logoCheck.value;
+  }
 
   let { data: updated, error } = await supabase
     .from('professionals')
     .update(extraUpdate)
     .eq('organization_id', context.organization.id)
     .eq('id', id)
-    .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+    .select('id, organization_id, unit_id, user_id, name, email, color, logo_url, is_active')
     .single();
 
   if (error && error.code === '42703') {
@@ -856,7 +890,7 @@ export async function PATCH(req: NextRequest) {
       .eq('id', id)
       .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
       .single();
-    updated = fallback.data;
+    updated = fallback.data ? { ...fallback.data, logo_url: null } : null;
     error = fallback.error;
   }
 

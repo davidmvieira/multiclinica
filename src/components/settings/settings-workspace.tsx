@@ -32,7 +32,9 @@ import AdminProfessionalModal from '@/components/settings/admin-professional-mod
 import UnitModal from '@/components/settings/unit-modal';
 import UserModal from '@/components/settings/user-modal';
 import PlanSettingsPanel from '@/components/supabase/plan-settings-panel';
+import LogoUploader from '@/components/ui/logo-uploader';
 import { ROLE_LABELS } from '@/lib/agenda/constants';
+import { getSafeLogoSrc } from '@/lib/branding/logo';
 import { BILLING_ORIGIN_META } from '@/lib/financeiro/server';
 import type { AgendaService, AgendaSpecialty, MemberRole } from '@/types/agenda';
 import type { BillingOrigin } from '@/types/financeiro';
@@ -82,6 +84,7 @@ export default function SettingsWorkspace() {
   // Clinic profile form
   const [clinicName, setClinicName] = useState('');
   const [clinicTimezone, setClinicTimezone] = useState('America/Sao_Paulo');
+  const [clinicLogoUrl, setClinicLogoUrl] = useState<string | null>(null);
   const [savingClinic, setSavingClinic] = useState(false);
 
   // Modals
@@ -103,6 +106,7 @@ export default function SettingsWorkspace() {
   const [copiedSettingsSql, setCopiedSettingsSql] = useState(false);
   const [copiedSection6Sql, setCopiedSection6Sql] = useState(false);
   const [copiedSection11Sql, setCopiedSection11Sql] = useState(false);
+  const [copiedSection12Sql, setCopiedSection12Sql] = useState(false);
   const [newClinicName, setNewClinicName] = useState('');
   const [creatingClinic, setCreatingClinic] = useState(false);
 
@@ -163,6 +167,7 @@ export default function SettingsWorkspace() {
           setClinicTimezone(
             data.organization.timezone ?? 'America/Sao_Paulo'
           );
+          setClinicLogoUrl(data.organization.logo_url ?? null);
         }
         if (!data.isAdmin) {
           setTab('clinic');
@@ -175,6 +180,20 @@ export default function SettingsWorkspace() {
     },
     [router]
   );
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedTab = params.get('tab');
+    if (
+      requestedTab === 'users' ||
+      requestedTab === 'professionals' ||
+      requestedTab === 'units' ||
+      requestedTab === 'services' ||
+      requestedTab === 'clinic'
+    ) {
+      setTab(requestedTab);
+    }
+  }, []);
 
   useEffect(() => {
     void loadSettings();
@@ -329,7 +348,7 @@ export default function SettingsWorkspace() {
       const res = await fetch('/api/settings/sql');
       const data = await res.json();
       if (!res.ok || !data.sql) {
-        setError('Consulte a Seção 5 do arquivo sql.md no repositório.');
+        setError('Não foi possível obter o script técnico de atualização.');
         return;
       }
       await navigator.clipboard.writeText(data.sql);
@@ -345,14 +364,14 @@ export default function SettingsWorkspace() {
       const res = await fetch('/api/settings/sql?section=6');
       const data = await res.json();
       if (!res.ok || !data.sql) {
-        setError('Consulte a Seção 6 do arquivo sql.md no repositório.');
+        setError('Não foi possível obter o script técnico de atualização.');
         return;
       }
       await navigator.clipboard.writeText(data.sql);
       setCopiedSection6Sql(true);
       setTimeout(() => setCopiedSection6Sql(false), 3000);
     } catch {
-      setError('Não foi possível copiar o script SQL da Seção 6.');
+      setError('Não foi possível copiar o script SQL automaticamente.');
     }
   }
 
@@ -361,14 +380,30 @@ export default function SettingsWorkspace() {
       const res = await fetch('/api/settings/sql?section=11');
       const data = await res.json();
       if (!res.ok || !data.sql) {
-        setError('Consulte a Seção 11 do arquivo sql.md no repositório.');
+        setError('Não foi possível obter o script técnico de atualização.');
         return;
       }
       await navigator.clipboard.writeText(data.sql);
       setCopiedSection11Sql(true);
       setTimeout(() => setCopiedSection11Sql(false), 3000);
     } catch {
-      setError('Não foi possível copiar o script SQL da Seção 11.');
+      setError('Não foi possível copiar o script SQL automaticamente.');
+    }
+  }
+
+  async function handleCopySection12Sql() {
+    try {
+      const res = await fetch('/api/settings/sql?section=12');
+      const data = await res.json();
+      if (!res.ok || !data.sql) {
+        setError('Não foi possível obter o script técnico de atualização.');
+        return;
+      }
+      await navigator.clipboard.writeText(data.sql);
+      setCopiedSection12Sql(true);
+      setTimeout(() => setCopiedSection12Sql(false), 3000);
+    } catch {
+      setError('Não foi possível copiar o script SQL automaticamente.');
     }
   }
 
@@ -657,6 +692,7 @@ export default function SettingsWorkspace() {
         body: JSON.stringify({
           name: clinicName.trim(),
           timezone: clinicTimezone,
+          logoUrl: clinicLogoUrl,
         }),
       });
       const data = await res.json();
@@ -664,7 +700,8 @@ export default function SettingsWorkspace() {
         setError(data.error ?? 'Não foi possível salvar os dados da clínica.');
         return;
       }
-      await loadSettings('Dados da clínica atualizados.');
+      window.dispatchEvent(new CustomEvent('iatris:org-changed'));
+      await loadSettings('Dados e identidade da clínica atualizados.');
     } catch {
       setError('Falha de conexão ao salvar dados da clínica.');
     } finally {
@@ -863,85 +900,106 @@ export default function SettingsWorkspace() {
         </section>
       )}
 
-      {/* Optional Migration 5 notice */}
-      {isAdmin && payload?.settingsMigrationPending && (
-        <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2.5 text-sm text-amber-950">
-            <Database
-              className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
-              aria-hidden="true"
-            />
-            <div>
-              <p className="font-semibold">
-                Atualização SQL recomendada (Seção 5 do sql.md)
-              </p>
-              <p className="mt-0.5 text-xs text-amber-900">
-                Aplique a Seção 5 no Supabase para liberar pré-cadastro sem
-                senha, vínculo automático por e-mail e campos de conselho e
-                telefone.
-              </p>
+      {/* Discreet system update notice when optional migrations are pending */}
+      {isAdmin &&
+        (payload?.settingsMigrationPending ||
+          payload?.serviceTypesMigrationPending ||
+          payload?.logoMigrationPending) && (
+          <details className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-950">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold">
+              <span className="flex items-center gap-2">
+                <Database
+                  className="h-4 w-4 shrink-0 text-amber-700"
+                  aria-hidden="true"
+                />
+                Atualização de recursos disponível para o banco da clínica
+              </span>
+              <span className="text-xs font-medium text-amber-800 underline">
+                Opções do administrador técnico
+              </span>
+            </summary>
+
+            <div className="mt-3 space-y-2.5 border-t border-amber-200/80 pt-3 text-xs text-amber-900">
+              {payload?.settingsMigrationPending && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Pré-cadastro sem senha, vínculo automático por e-mail e
+                    campos de conselho profissional.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySettingsSql()}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-50 whitespace-nowrap"
+                  >
+                    {copiedSettingsSql ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        Script copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        Copiar script de equipe
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {payload?.serviceTypesMigrationPending && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Durações por especialidade/unidade e valores por forma de
+                    pagamento nos Tipos de Atendimento.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySection11Sql()}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-50 whitespace-nowrap"
+                  >
+                    {copiedSection11Sql ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        Script copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        Copiar script de serviços
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {payload?.logoMigrationPending && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Armazenamento da logomarca da clínica e dos profissionais
+                    para painel e impressões oficiais.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySection12Sql()}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-50 whitespace-nowrap"
+                  >
+                    {copiedSection12Sql ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        Script copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        Copiar script de logotipo
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void handleCopySettingsSql()}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-50 whitespace-nowrap shrink-0"
-          >
-            {copiedSettingsSql ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                SQL copiado
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                Copiar SQL da Seção 5
-              </>
-            )}
-          </button>
-        </div>
-      )}
-
-      {/* Optional Migration 11 notice */}
-      {isAdmin && payload?.serviceTypesMigrationPending && (
-        <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2.5 text-sm text-amber-950">
-            <Database
-              className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
-              aria-hidden="true"
-            />
-            <div>
-              <p className="font-semibold">
-                Atualização SQL recomendada (Seção 11 do sql.md)
-              </p>
-              <p className="mt-0.5 text-xs text-amber-900">
-                Execute a Seção 11 no Supabase para persistir durações por
-                unidade, especialidades por unidade, vínculos completos de Tipos
-                de Atendimento e valores por modalidade de pagamento.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void handleCopySection11Sql()}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-50 whitespace-nowrap shrink-0"
-          >
-            {copiedSection11Sql ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                SQL copiado
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                Copiar SQL da Seção 11
-              </>
-            )}
-          </button>
-        </div>
-      )}
+          </details>
+        )}
 
       {/* Feedback alerts */}
       {error && (
@@ -1415,11 +1473,20 @@ export default function SettingsWorkspace() {
                         >
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-2.5">
-                              <span
-                                className="h-3 w-3 shrink-0 rounded-sm border border-slate-200"
-                                style={{ backgroundColor: prof.color }}
-                                aria-hidden="true"
-                              />
+                              {getSafeLogoSrc(prof.logo_url) ? (
+                                /* eslint-disable-next-line @next/next/no-img-element */
+                                <img
+                                  src={getSafeLogoSrc(prof.logo_url)!}
+                                  alt={`Logo de ${prof.name}`}
+                                  className="h-8 w-8 shrink-0 rounded-md border border-slate-200 bg-white object-contain p-0.5"
+                                />
+                              ) : (
+                                <span
+                                  className="h-3 w-3 shrink-0 rounded-sm border border-slate-200"
+                                  style={{ backgroundColor: prof.color }}
+                                  aria-hidden="true"
+                                />
+                              )}
                               <div className="min-w-0">
                                 <div className="font-semibold text-slate-900">
                                   {prof.name}
@@ -2128,20 +2195,45 @@ export default function SettingsWorkspace() {
         {tab === 'clinic' && (
           <div className="space-y-8">
             {isAdmin && payload?.organization && (
-              <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <div className="mb-4">
+              <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
+                <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Dados gerais da clínica
+                    Identidade e dados gerais da clínica
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    Nome exibido nos cabeçalhos e fuso horário padrão para
-                    agendamentos.
+                    A logomarca e o nome aparecem no menu principal e no
+                    cabeçalho do prontuário oficial impresso.
                   </p>
                 </div>
 
+                {canManageAdmins && (
+                  <LogoUploader
+                    value={clinicLogoUrl}
+                    fallbackName={clinicName || payload.organization.name}
+                    label="Logotipo da clínica ou consultório"
+                    helperText="Exibido no cabeçalho lateral do sistema e na exportação do Prontuário Oficial."
+                    onChange={setClinicLogoUrl}
+                  />
+                )}
+
+                {payload.logoMigrationPending && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                    <span>
+                      Para salvar o logotipo no banco da clínica, aplique a atualização técnica de logomarca.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySection12Sql()}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-amber-300 bg-white px-2.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 whitespace-nowrap"
+                    >
+                      {copiedSection12Sql ? 'Script copiado' : 'Copiar script'}
+                    </button>
+                  </div>
+                )}
+
                 <form
                   onSubmit={handleSaveClinic}
-                  className="grid gap-4 sm:grid-cols-12 sm:items-end"
+                  className="grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-12 sm:items-end"
                 >
                   <div className="sm:col-span-5">
                     <label
@@ -2190,7 +2282,7 @@ export default function SettingsWorkspace() {
                       disabled={!canManageAdmins || savingClinic}
                       className="inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
                     >
-                      {savingClinic ? 'Salvando...' : 'Salvar dados'}
+                      {savingClinic ? 'Salvando...' : 'Salvar identidade e dados'}
                     </button>
                   </div>
                 </form>
@@ -2250,49 +2342,65 @@ export default function SettingsWorkspace() {
               </form>
             </section>
 
+            <PlanSettingsPanel embedded />
+
             {isAdmin && (
-              <section className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-start gap-2.5 text-sm text-slate-800">
-                  <Database
-                    className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className="font-semibold text-slate-900">
-                      Script SQL de multiclínica, multiunidade e redefinição de
-                      senha (Seção 6)
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-600">
-                      Execute a Seção 6 no SQL Editor do Supabase para habilitar
-                      múltiplas unidades por profissional, confirmação automática
-                      de usuários cadastrados e redefinição direta de senha.
-                    </p>
+              <details className="rounded-xl border border-slate-200 bg-slate-50/70 px-5 py-3.5">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-slate-700">
+                  <span className="flex items-center gap-2">
+                    <Database
+                      className="h-4 w-4 shrink-0 text-emerald-700"
+                      aria-hidden="true"
+                    />
+                    Manutenção técnica do banco de dados (administrador)
+                  </span>
+                  <span className="text-slate-500 underline">
+                    Ver scripts opcionais
+                  </span>
+                </summary>
+                <div className="mt-3 flex flex-col gap-3 border-t border-slate-200 pt-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-xs text-slate-600">
+                    Scripts para multiclínica, múltiplas unidades, redefinição direta de senha e suporte a logomarca.
+                  </p>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySection6Sql()}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      {copiedSection6Sql ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                          Multiclínica copiado
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                          Script multiclínica
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySection12Sql()}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      {copiedSection12Sql ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                          Logotipo copiado
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                          Script logotipo
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopySection6Sql()}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  {copiedSection6Sql ? (
-                    <>
-                      <Check
-                        className="h-3.5 w-3.5 text-emerald-600"
-                        aria-hidden="true"
-                      />
-                      SQL copiado
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                      Copiar SQL da Seção 6
-                    </>
-                  )}
-                </button>
-              </section>
+              </details>
             )}
-
-            <PlanSettingsPanel embedded />
           </div>
         )}
       </motion.div>

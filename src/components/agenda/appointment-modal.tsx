@@ -66,6 +66,17 @@ function addMinutesToTime(hhmm: string, minutesToAdd: number): string {
   return `${String(nextH).padStart(2, '0')}:${String(nextM).padStart(2, '0')}`;
 }
 
+function formatBrPhone(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 11);
+  if (digits.length === 0) return '';
+  if (digits.length <= 2) return `(${digits}`;
+  if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+  if (digits.length <= 10) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  }
+  return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+}
+
 export default function AppointmentModal({
   timeZone,
   appointment,
@@ -147,6 +158,8 @@ export default function AppointmentModal({
   const canManageCurrent = Boolean(
     scheduleId && permissionsBySchedule[scheduleId]?.can_manage_appointments
   );
+
+  const timeRangeInvalid = Boolean(startTime && endTime && endTime <= startTime);
 
   const appointmentAudit = useMemo(() => {
     if (!appointment) return [];
@@ -566,17 +579,19 @@ export default function AppointmentModal({
                   className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
                 />
                 <input
-                  type="text"
+                  type="tel"
                   value={newPatientPhone}
-                  onChange={(e) => setNewPatientPhone(e.target.value)}
-                  placeholder="Telefone / WhatsApp"
-                  className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
+                  onChange={(e) =>
+                    setNewPatientPhone(formatBrPhone(e.target.value))
+                  }
+                  placeholder="(11) 99999-0000"
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 outline-none focus:border-emerald-600 tabular-nums"
                 />
                 <button
                   type="button"
                   onClick={handleCreateQuickPatient}
                   disabled={creatingPatient}
-                  className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                  className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   {creatingPatient ? 'Salvando...' : 'Adicionar paciente'}
@@ -690,8 +705,15 @@ export default function AppointmentModal({
                 value={endTime}
                 disabled={!canManageCurrent}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 tabular-nums outline-none focus:border-emerald-600 disabled:bg-slate-50"
+                className={`mt-1.5 h-10 w-full rounded-lg border bg-white px-3 font-mono text-sm text-slate-900 tabular-nums outline-none focus:border-emerald-600 disabled:bg-slate-50 ${
+                  timeRangeInvalid ? 'border-red-400' : 'border-slate-300'
+                }`}
               />
+              {timeRangeInvalid && (
+                <p className="mt-1 text-xs text-red-700">
+                  Deve ser posterior ao início.
+                </p>
+              )}
             </div>
           </div>
 

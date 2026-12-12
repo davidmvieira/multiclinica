@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 
+import ClinicSetupChecklist from '@/components/onboarding/clinic-setup-checklist';
 import { formatPlanCapacity } from '@/lib/plans';
 import type { AuthUser, TodoItem, UserSubscription } from '@/types/supabase';
 
@@ -114,7 +115,7 @@ export default function TodosWorkspace() {
         }
         setIssue('error');
         setErrorMessage(
-          todosData.error ?? 'Erro ao carregar registros do Supabase.'
+          todosData.error ?? 'Não foi possível carregar os lembretes da equipe.'
         );
         return;
       }
@@ -157,7 +158,7 @@ export default function TodosWorkspace() {
       setTodos((prev) => [data.todo, ...prev]);
       setNewTitle('');
     } catch {
-      setErrorMessage('Erro ao comunicar com o Supabase.');
+      setErrorMessage('Falha de conexão ao salvar o lembrete.');
     } finally {
       setSubmitting(false);
     }
@@ -251,15 +252,14 @@ export default function TodosWorkspace() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-sm font-medium text-emerald-700">
-            Integração Vercel + Supabase
+            Painel Inicial · Rotina da Clínica
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            Painel da Clínica &amp; Tarefas
+            Início e Lembretes da Equipe
           </h1>
           <p className="mt-1.5 text-sm text-slate-600">
-            {user
-              ? `Conectado como ${user.email} · Tabela todos em tempo real via Supabase.`
-              : 'Primeira integração configurada com @supabase/supabase-js.'}
+            {user ? `Conectado como ${user.email} · ` : ''}
+            Acompanhe a implantação da clínica e organize os afazeres diários da equipe.
           </p>
         </div>
 
@@ -267,7 +267,7 @@ export default function TodosWorkspace() {
           type="button"
           onClick={() => void loadWorkspace()}
           disabled={loading}
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+          className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
         >
           <RefreshCw
             className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
@@ -276,6 +276,8 @@ export default function TodosWorkspace() {
           Sincronizar
         </button>
       </div>
+
+      {configured && <ClinicSetupChecklist />}
 
       {!loading && subscription && (
         <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
@@ -295,13 +297,13 @@ export default function TodosWorkspace() {
                   ·
                 </span>
                 <span className="text-xs font-medium text-amber-700">
-                  Execute a migration de planos em sql.md
+                  Atualização de recursos de plano disponível em Configurações
                 </span>
               </>
             )}
           </div>
           <Link
-            href="/configuracoes"
+            href="/configuracoes?tab=clinic"
             className="text-sm font-medium text-emerald-700 transition-colors hover:text-emerald-800 whitespace-nowrap"
           >
             Gerenciar plano
@@ -328,62 +330,63 @@ export default function TodosWorkspace() {
             <div className="min-w-0 flex-1 space-y-4">
               <div>
                 <h2 className="text-lg font-semibold text-slate-900">
-                  Conecte seu projeto Supabase para ativar o banco de dados
+                  Ambiente de banco de dados ainda não conectado
                 </h2>
                 <p className="mt-1 text-sm leading-relaxed text-slate-600">
-                  O cliente <code className="font-mono text-xs text-slate-800">@supabase/supabase-js</code> e as
-                  rotas de autenticação e dados já estão prontos. Adicione as duas
-                  variáveis de ambiente abaixo (no painel da Vercel ou nas
-                  configurações de segredos):
+                  Para liberar acesso da equipe, agenda, prontuários e financeiro, o administrador técnico precisa finalizar a conexão do ambiente.
                 </p>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-4 font-mono text-xs text-slate-800">
-                <div>SUPABASE_URL=https://seu-projeto.supabase.co</div>
-                <div>SUPABASE_ANON_KEY=sua-chave-anon-publica</div>
-              </div>
-
-              <div className="space-y-2 pt-2">
-                <div className="flex items-center justify-between gap-4">
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    SQL inicial da tabela <code className="font-mono text-xs">public.todos</code>
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySql()}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    {copiedSql ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                        Copiado
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        Copiar SQL
-                      </>
-                    )}
-                  </button>
+              <details className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
+                <summary className="cursor-pointer font-semibold text-slate-800">
+                  Instruções técnicas de implantação (administrador)
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white p-3 font-mono text-xs text-slate-800">
+                    <div>NEXT_PUBLIC_SUPABASE_URL=https://seu-projeto...</div>
+                    <div>NEXT_PUBLIC_SUPABASE_ANON_KEY=sua-chave-publica</div>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="font-semibold text-slate-800">
+                      Script inicial da lista de lembretes
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySql()}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      {copiedSql ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                          Copiado
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                          Copiar script SQL
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
+                    {TODOS_SQL_SNIPPET}
+                  </pre>
                 </div>
-                <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
-                  {TODOS_SQL_SNIPPET}
-                </pre>
-              </div>
+              </details>
 
-              <div className="flex flex-wrap items-center gap-3 pt-2">
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Link
                   href="/login"
-                  className="inline-flex h-10 items-center justify-center rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
+                  className="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
                 >
                   Ir para tela de login
                 </Link>
                 <button
                   type="button"
                   onClick={() => void loadWorkspace()}
-                  className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                  className="inline-flex min-h-10 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
                 >
-                  Verificar variáveis novamente
+                  Verificar novamente
                 </button>
               </div>
             </div>
@@ -399,46 +402,51 @@ export default function TodosWorkspace() {
               />
               <div>
                 <h2 className="text-lg font-semibold text-slate-900">
-                  Supabase autenticado — crie a tabela <code className="font-mono text-base">todos</code>
+                  Módulo de lembretes aguardando ativação técnica
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  Sua conexão e autenticação estão funcionando. Execute este SQL no
-                  SQL Editor do Supabase para criar a tabela <code className="font-mono text-xs">public.todos</code> com políticas RLS por usuário:
+                  Sua conta já está conectada e pronta para uso na Agenda, Pacientes e Financeiro. Caso queira habilitar o mural de lembretes acima, execute o script técnico abaixo.
                 </p>
               </div>
             </div>
 
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => void handleCopySql()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                {copiedSql ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                    Copiado
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                    Copiar SQL
-                  </>
-                )}
-              </button>
-            </div>
-
-            <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
-              {TODOS_SQL_SNIPPET}
-            </pre>
+            <details className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+              <summary className="cursor-pointer text-xs font-semibold text-slate-800">
+                Opções técnicas (administrador do sistema)
+              </summary>
+              <div className="mt-3 space-y-3">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySql()}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    {copiedSql ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        Copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        Copiar script SQL
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
+                  {TODOS_SQL_SNIPPET}
+                </pre>
+              </div>
+            </details>
 
             <button
               type="button"
               onClick={() => void loadWorkspace()}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
+              className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
             >
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Testar consulta novamente
+              Verificar novamente
             </button>
           </div>
         </section>
@@ -448,7 +456,7 @@ export default function TodosWorkspace() {
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Lista de tarefas (<code className="font-mono text-xs text-slate-600">public.todos</code>)
+                  Lembretes e afazeres da equipe
                 </h2>
                 <div className="mt-1 flex items-center gap-2 text-xs text-slate-500 tabular-nums">
                   <span>{counts.total} no total</span>
@@ -552,12 +560,12 @@ export default function TodosWorkspace() {
               />
               <p className="mt-3 text-sm font-medium text-slate-900">
                 {todos.length === 0
-                  ? 'Nenhuma tarefa cadastrada no Supabase ainda.'
-                  : 'Nenhuma tarefa corresponde ao filtro atual.'}
+                  ? 'Nenhum lembrete cadastrado ainda.'
+                  : 'Nenhum lembrete corresponde ao filtro atual.'}
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 {todos.length === 0
-                  ? 'Use o campo acima para inserir o primeiro registro na tabela todos.'
+                  ? 'Use o campo acima para registrar pendências da recepção ou equipe.'
                   : 'Limpe a busca ou troque o filtro para visualizar outros registros.'}
               </p>
             </div>

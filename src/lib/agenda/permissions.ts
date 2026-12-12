@@ -47,8 +47,17 @@ export async function resolveAgendaAccessContext(
 }> {
   let { data: visibleOrgs, error: orgError } = await supabase
     .from('organizations')
-    .select('id, owner_user_id, name, timezone')
+    .select('id, owner_user_id, name, timezone, logo_url')
     .order('created_at', { ascending: true });
+
+  if (orgError && orgError.code === '42703') {
+    const fallback = await supabase
+      .from('organizations')
+      .select('id, owner_user_id, name, timezone')
+      .order('created_at', { ascending: true });
+    visibleOrgs = (fallback.data ?? []).map((o) => ({ ...o, logo_url: null }));
+    orgError = fallback.error;
+  }
 
   const needsClaimAttempt =
     !orgError &&
@@ -62,10 +71,22 @@ export async function resolveAgendaAccessContext(
     if (!claimErr) {
       const retry = await supabase
         .from('organizations')
-        .select('id, owner_user_id, name, timezone')
+        .select('id, owner_user_id, name, timezone, logo_url')
         .order('created_at', { ascending: true });
-      visibleOrgs = retry.data;
-      orgError = retry.error;
+      if (retry.error && retry.error.code === '42703') {
+        const retryFallback = await supabase
+          .from('organizations')
+          .select('id, owner_user_id, name, timezone')
+          .order('created_at', { ascending: true });
+        visibleOrgs = (retryFallback.data ?? []).map((o) => ({
+          ...o,
+          logo_url: null,
+        }));
+        orgError = retryFallback.error;
+      } else {
+        visibleOrgs = retry.data;
+        orgError = retry.error;
+      }
     }
   }
 

@@ -123,7 +123,7 @@ export default function LoginForm({
 
         if (data.requiresEmailConfirmation) {
           setNotice(
-            `Conta criada no plano ${data.plan?.name ?? selectedPlan}. Se o envio de e-mail ainda não estiver ativo no Supabase, clique em "Esqueci minha senha" para confirmar e definir seu acesso imediatamente.`
+            `Conta criada no plano ${data.plan?.name ?? selectedPlan}. Caso não receba o e-mail de confirmação imediatamente, clique em "Esqueci minha senha" para ativar e definir sua senha agora.`
           );
           setMode('login');
           setPassword('');
@@ -156,7 +156,7 @@ export default function LoginForm({
       setConfirmPassword('');
       setNotice(
         data.message ??
-          'Senha atualizada com sucesso no banco. Já pode entrar com a nova senha.'
+          'Senha atualizada com sucesso. Você já pode entrar com a nova senha.'
       );
     } catch {
       setError('Falha de comunicação com o servidor. Tente novamente.');
@@ -164,6 +164,16 @@ export default function LoginForm({
       setLoading(false);
     }
   }
+
+  const trimmedEmailVal = email.trim();
+  const emailLooksInvalid =
+    trimmedEmailVal.length > 0 &&
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmailVal);
+  const passwordTooShort = password.length > 0 && password.length < 6;
+  const confirmMismatch =
+    mode === 'reset' &&
+    confirmPassword.length > 0 &&
+    confirmPassword !== password;
 
   return (
     <div className="grid min-h-screen bg-white lg:grid-cols-12">
@@ -209,11 +219,11 @@ export default function LoginForm({
               </div>
               <div>
                 <dt className="text-sm font-semibold text-slate-900">
-                  Autenticação segura via Supabase Auth
+                  Acesso protegido e dados isolados por clínica
                 </dt>
                 <dd className="mt-1 text-sm leading-relaxed text-slate-600">
-                  Sessão protegida em servidor com cookies isolados e políticas
-                  RLS vinculadas à sua conta.
+                  Cada profissional acessa apenas as clínicas, agendas e
+                  prontuários autorizados para o seu perfil.
                 </dd>
               </div>
             </dl>
@@ -226,8 +236,8 @@ export default function LoginForm({
             <span aria-hidden="true">·</span>
             <span>
               {supabaseConfigured
-                ? 'Supabase conectado ao ambiente'
-                : 'Aguardando variáveis SUPABASE_URL e SUPABASE_ANON_KEY'}
+                ? 'Ambiente seguro pronto para acesso'
+                : 'Ambiente em manutenção de acesso'}
             </span>
           </div>
         </div>
@@ -249,22 +259,14 @@ export default function LoginForm({
                   className="mt-0.5 h-5 w-5 shrink-0 text-amber-700"
                   aria-hidden="true"
                 />
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <p className="font-semibold">
-                    Configuração pendente do Supabase
+                    Serviço de autenticação em preparação
                   </p>
                   <p className="leading-relaxed text-amber-900">
-                    Defina <code className="font-mono text-xs">SUPABASE_URL</code> e{' '}
-                    <code className="font-mono text-xs">SUPABASE_ANON_KEY</code> nas
-                    variáveis de ambiente para ativar o cadastro e o login real.
+                    O acesso ao sistema ainda está sendo finalizado pelo
+                    administrador do ambiente. Tente novamente em instantes.
                   </p>
-                  <Link
-                    href="/dashboard"
-                    className="inline-flex items-center gap-1.5 font-semibold text-amber-950 underline underline-offset-4 hover:text-amber-800"
-                  >
-                    Abrir guia de integração no painel
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </Link>
                 </div>
               </div>
             </div>
@@ -279,11 +281,11 @@ export default function LoginForm({
               </h2>
               <p className="mt-1 text-sm text-slate-600">
                 {mode === 'login' &&
-                  'Use seu e-mail e senha cadastrados no Supabase.'}
+                  'Informe seu e-mail e senha para acessar sua clínica.'}
                 {mode === 'register' &&
-                  'Informe apenas seus dados de acesso e selecione a capacidade desejada.'}
+                  'Informe seus dados de acesso e selecione a capacidade inicial.'}
                 {mode === 'reset' &&
-                  'Informe seu e-mail e a nova senha para atualizar o acesso diretamente no banco.'}
+                  'Informe seu e-mail cadastrado e defina uma nova senha de acesso.'}
               </p>
             </div>
 
@@ -402,12 +404,22 @@ export default function LoginForm({
                       type="email"
                       required
                       autoComplete="email"
+                      aria-invalid={emailLooksInvalid}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="voce@clinica.com.br"
-                      className="h-11 w-full rounded-lg border border-slate-300 bg-white pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 focus:outline-none"
+                      className={`h-11 w-full rounded-lg border bg-white pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:ring-2 focus:outline-none ${
+                        emailLooksInvalid
+                          ? 'border-rose-400 focus:border-rose-600 focus:ring-rose-500/20'
+                          : 'border-slate-300 focus:border-emerald-600 focus:ring-emerald-600/20'
+                      }`}
                     />
                   </div>
+                  {emailLooksInvalid && (
+                    <p className="mt-1 text-xs text-rose-700">
+                      Digite um e-mail válido (ex.: nome@clinica.com.br).
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -439,13 +451,18 @@ export default function LoginForm({
                       type={showPassword ? 'text' : 'password'}
                       required
                       minLength={6}
+                      aria-invalid={passwordTooShort}
                       autoComplete={
                         mode === 'login' ? 'current-password' : 'new-password'
                       }
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Mínimo 6 caracteres"
-                      className="h-11 w-full rounded-lg border border-slate-300 bg-white pr-11 pl-10 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 focus:outline-none"
+                      className={`h-11 w-full rounded-lg border bg-white pr-11 pl-10 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:ring-2 focus:outline-none ${
+                        passwordTooShort
+                          ? 'border-rose-400 focus:border-rose-600 focus:ring-rose-500/20'
+                          : 'border-slate-300 focus:border-emerald-600 focus:ring-emerald-600/20'
+                      }`}
                     />
                     <button
                       type="button"
@@ -462,6 +479,11 @@ export default function LoginForm({
                       )}
                     </button>
                   </div>
+                  {passwordTooShort && (
+                    <p className="mt-1 text-xs text-rose-700">
+                      A senha precisa ter pelo menos 6 caracteres.
+                    </p>
+                  )}
                 </div>
 
                 {mode === 'reset' && (
@@ -483,11 +505,16 @@ export default function LoginForm({
                         type={showConfirmPassword ? 'text' : 'password'}
                         required
                         minLength={6}
+                        aria-invalid={confirmMismatch}
                         autoComplete="new-password"
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Repita a nova senha"
-                        className="h-11 w-full rounded-lg border border-slate-300 bg-white pr-11 pl-10 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 focus:outline-none"
+                        className={`h-11 w-full rounded-lg border bg-white pr-11 pl-10 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:ring-2 focus:outline-none ${
+                          confirmMismatch
+                            ? 'border-rose-400 focus:border-rose-600 focus:ring-rose-500/20'
+                            : 'border-slate-300 focus:border-emerald-600 focus:ring-emerald-600/20'
+                        }`}
                       />
                       <button
                         type="button"
@@ -506,6 +533,11 @@ export default function LoginForm({
                         )}
                       </button>
                     </div>
+                    {confirmMismatch && (
+                      <p className="mt-1 text-xs text-rose-700">
+                        As senhas digitadas não conferem.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

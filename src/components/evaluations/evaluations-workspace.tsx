@@ -173,14 +173,14 @@ export default function EvaluationsWorkspace() {
       const res = await fetch('/api/settings/sql?section=8');
       const data = await res.json();
       if (!res.ok || !data.sql) {
-        setError('Consulte a Seção 8 do arquivo sql.md no repositório.');
+        setError('Não foi possível obter o script técnico de atualização.');
         return;
       }
       await navigator.clipboard.writeText(data.sql);
       setCopiedSql(true);
       setTimeout(() => setCopiedSql(false), 3000);
     } catch {
-      setError('Não foi possível copiar o script SQL da Seção 8.');
+      setError('Não foi possível copiar o script de atualização automaticamente.');
     }
   }
 
@@ -418,36 +418,36 @@ export default function EvaluationsWorkspace() {
         </div>
       </div>
 
-      {/* Section 8 SQL Pending Banner */}
+      {/* Technical activation notice */}
       {payload?.migrationPending && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-5">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <Database className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-              <div>
-                <h2 className="text-sm font-semibold text-amber-950">
-                  Atualização de banco de dados necessária (Seção 8)
-                </h2>
-                <p className="mt-1 text-xs text-amber-900">
-                  Execute a <strong>Seção 8</strong> do arquivo{' '}
-                  <code className="font-mono">sql.md</code> no SQL Editor do Supabase para habilitar os modelos versionados, diagnósticos CBDF, imutabilidade das avaliações e logs de auditoria LGPD.
-                </p>
-              </div>
-            </div>
+        <details className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold">
+            <span className="flex items-center gap-2">
+              <Database className="h-4 w-4 shrink-0 text-amber-700" />
+              Módulo de Avaliações aguardando ativação no banco de dados
+            </span>
+            <span className="text-xs font-medium text-amber-800 underline">
+              Opções técnicas
+            </span>
+          </summary>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-amber-200/80 pt-2.5 text-xs text-amber-900">
+            <span>
+              Habilita modelos clínicos versionados, diagnóstico funcional (CBDF), imutabilidade após conclusão e auditoria.
+            </span>
             <button
               type="button"
               onClick={() => void handleCopySection8Sql()}
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 whitespace-nowrap"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-100 whitespace-nowrap"
             >
               {copiedSql ? (
                 <Check className="h-3.5 w-3.5 text-emerald-600" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              {copiedSql ? 'SQL Copiado' : 'Copiar SQL (Seção 8)'}
+              {copiedSql ? 'Script copiado' : 'Copiar script técnico'}
             </button>
           </div>
-        </div>
+        </details>
       )}
 
       {/* Alerts */}

@@ -12,6 +12,7 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 
 import { APPOINTMENT_STATUS_META } from '@/lib/agenda/constants';
+import { getSafeLogoSrc } from '@/lib/branding/logo';
 import { ADHERENCE_LABELS } from '@/lib/evolutions/server';
 import { PATIENT_STATUS_META } from '@/lib/patients/constants';
 import type { AppointmentStatus } from '@/types/agenda';
@@ -224,13 +225,20 @@ export default function OfficialDossierModal({
           .join('')
       : '';
 
+    const clinicLogoSrc = getSafeLogoSrc(dossier.organization.logo_url);
+    const profLogoSrc = getSafeLogoSrc(dossier.issuedBy.logoUrl);
+    const headerLogoSrc = clinicLogoSrc ?? profLogoSrc;
+
     const html = `<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8"/>
 <title>Prontuário Clínico Oficial — ${escapeHtml(dossier.patient.name)}</title>
 <style>
+  @page { size: A4; margin: 14mm; }
   body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 32px; line-height: 1.5; font-size: 13px; }
+  .doc-header { display: flex; align-items: center; gap: 16px; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 14px; }
+  .doc-logo { max-height: 54px; max-width: 140px; object-fit: contain; }
   h1 { font-size: 18px; margin: 0 0 4px; }
   h2 { font-size: 14px; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin: 22px 0 10px; }
   .meta { background: #f8fafc; border: 1px solid #cbd5e1; padding: 12px; border-radius: 6px; margin-bottom: 16px; }
@@ -244,8 +252,13 @@ export default function OfficialDossierModal({
 </style>
 </head>
 <body>
-  <h1>PRONTUÁRIO CLÍNICO OFICIAL — ${escapeHtml(dossier.organization.name)}</h1>
-  <p style="margin:0 0 12px;font-size:12px;color:#475569;">Emissão normatizada (COFFITO Res. 414/2012 · CBDF Res. 555/2022 · LGPD Lei 13.709/2018)</p>
+  <div class="doc-header">
+    ${headerLogoSrc ? `<img class="doc-logo" src="${headerLogoSrc}" alt="Logo ${escapeHtml(dossier.organization.name)}"/>` : ''}
+    <div>
+      <h1>PRONTUÁRIO CLÍNICO OFICIAL — ${escapeHtml(dossier.organization.name)}</h1>
+      <p style="margin:0;font-size:12px;color:#475569;">Emissão normatizada (COFFITO Res. 414/2012 · CBDF Res. 555/2022 · LGPD Lei 13.709/2018)</p>
+    </div>
+  </div>
   <div class="meta">
     <strong>Paciente:</strong> ${escapeHtml(dossier.patient.name)}${dossier.patient.cpf ? ` · CPF: ${escapeHtml(dossier.patient.cpf)}` : ''}<br/>
     <strong>Situação:</strong> ${escapeHtml(PATIENT_STATUS_META[dossier.patient.status]?.label ?? dossier.patient.status)} · <strong>Nascimento:</strong> ${escapeHtml(dossier.patient.birth_date || 'Não informado')}<br/>
@@ -384,16 +397,32 @@ export default function OfficialDossierModal({
               {/* Official Institutional Header */}
               <header className="border-b-2 border-slate-900 pb-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
-                      Prontuário Clínico Oficial — Registro Normatizado
-                    </p>
-                    <h1 className="mt-0.5 text-xl font-bold text-slate-900">
-                      {dossier.organization.name}
-                    </h1>
-                    <p className="mt-1 text-xs text-slate-600">
-                      {dossier.normativeBasis.join(' · ')}
-                    </p>
+                  <div className="flex items-center gap-4">
+                    {(getSafeLogoSrc(dossier.organization.logo_url) ||
+                      getSafeLogoSrc(dossier.issuedBy.logoUrl)) && (
+                      <div className="flex h-14 max-w-[140px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white p-1.5 print:border-0">
+                        <img
+                          src={
+                            getSafeLogoSrc(dossier.organization.logo_url) ??
+                            getSafeLogoSrc(dossier.issuedBy.logoUrl) ??
+                            ''
+                          }
+                          alt={`Logotipo ${dossier.organization.name}`}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                        Prontuário Clínico Oficial — Registro Normatizado
+                      </p>
+                      <h1 className="mt-0.5 text-xl font-bold text-slate-900">
+                        {dossier.organization.name}
+                      </h1>
+                      <p className="mt-1 text-xs text-slate-600">
+                        {dossier.normativeBasis.join(' · ')}
+                      </p>
+                    </div>
                   </div>
                   <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-right font-mono text-[11px] text-slate-700 tabular-nums">
                     <p className="font-bold text-slate-900">

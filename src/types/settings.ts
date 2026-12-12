@@ -50,6 +50,7 @@ export interface SettingsPayload {
   needsBootstrap: boolean;
   settingsMigrationPending: boolean;
   serviceTypesMigrationPending?: boolean;
+  logoMigrationPending?: boolean;
   members: SettingsMember[];
   units: SettingsUnit[];
   professionals: SettingsProfessional[];

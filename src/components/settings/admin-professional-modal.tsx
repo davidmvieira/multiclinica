@@ -3,6 +3,7 @@
 import { Eye, EyeOff, Plus, Stethoscope, X } from 'lucide-react';
 import { useState } from 'react';
 
+import LogoUploader from '@/components/ui/logo-uploader';
 import { PROFESSIONAL_COLORS } from '@/lib/agenda/constants';
 import type { AgendaSpecialty, MemberRole } from '@/types/agenda';
 import type {
@@ -92,6 +93,9 @@ export default function AdminProfessionalModal({
   const [userId, setUserId] = useState(professional?.user_id ?? '');
   const [color, setColor] = useState(
     professional?.color ?? PROFESSIONAL_COLORS[0].hex
+  );
+  const [logoUrl, setLogoUrl] = useState<string | null>(
+    professional?.logo_url ?? null
   );
   const [specialtyIds, setSpecialtyIds] =
     useState<string[]>(initialSpecialtyIds);
@@ -317,6 +321,7 @@ export default function AdminProfessionalModal({
           unitIds: finalUnitIds,
           unitDurations: derivedUnitDurations,
           color,
+          logoUrl,
           specialtyIds,
           specialtyUnits: cleanedSpecialtyUnits,
           specialtyUnitDurations: cleanedSpecialtyUnitDurations,
@@ -731,6 +736,15 @@ export default function AdminProfessionalModal({
               })}
             </div>
           </div>
+
+          <LogoUploader
+            compact
+            value={logoUrl}
+            onChange={setLogoUrl}
+            fallbackName={name || 'Profissional'}
+            label="Logotipo pessoal ou do consultório (opcional)"
+            helperText="Ideal para profissionais autônomos exibirem marca própria na listagem e na exportação de prontuários."
+          />
 
           {isEditing && (
             <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm text-slate-800">
