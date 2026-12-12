@@ -5,6 +5,7 @@ import { PATIENT_STATUS_META } from '@/lib/patients/constants';
 import type { AppointmentStatus } from '@/types/agenda';
 import type {
   EvaluationAnswerValue,
+  EvaluationFieldDefinition,
   EvaluationPatientOption,
   EvaluationRecord,
   EvaluationTemplateVersionRecord,
@@ -22,8 +23,14 @@ export const CLINICAL_NORMATIVE_BASIS = [
   'LGPD Lei 13.709/2018',
 ] as const;
 
+export const CLINICAL_NORMATIVE_SHORT = [
+  'COFFITO Res. 414/2012',
+  'CBDF Res. 555/2022',
+  'LGPD Lei 13.709/2018',
+] as const;
+
 export const DEFAULT_CLINICAL_LGPD_NOTICE =
-  'Documento clínico normatizado emitido sob sigilo profissional (LGPD Art. 11 · COFFITO Res. 414/2012). Registros finalizados são imutáveis; eventuais correções constam em notas de retificação rastreáveis com timestamp UTC e IP.';
+  'Documento clínico normatizado emitido sob sigilo profissional (LGPD Art. 11 · COFFITO Res. 414/2012). Registros concluídos são imutáveis; eventuais retificações constam em adendos rastreáveis com carimbo temporal UTC e IP.';
 
 export function escapeHtml(raw: unknown): string {
   const str = raw === null || raw === undefined ? '' : String(raw);
@@ -63,6 +70,109 @@ export function formatDocumentDateTime(
   }
 }
 
+export function formatDocumentDate(
+  iso: string | null | undefined,
+  tz = 'America/Sao_Paulo'
+): string {
+  if (!iso) return 'Não informado';
+  try {
+    // Handle pure YYYY-MM-DD birth dates without timezone shift
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+      const [y, m, d] = iso.split('-');
+      return `${d}/${m}/${y}`;
+    }
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: tz,
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+export function formatDocumentUtcShort(iso: string | null | undefined): string {
+  if (!iso) return 'Em preenchimento';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const yyyy = d.getUTCFullYear();
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    const hh = String(d.getUTCHours()).padStart(2, '0');
+    const min = String(d.getUTCMinutes()).padStart(2, '0');
+    const ss = String(d.getUTCSeconds()).padStart(2, '0');
+    return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss} UTC`;
+  } catch {
+    return iso;
+  }
+}
+
+export function formatEvaluationAnswerText(
+  field: EvaluationFieldDefinition,
+  value: EvaluationAnswerValue | undefined
+): string {
+  if (value === undefined || value === null || value === '') return '';
+  if (Array.isArray(value)) {
+    return value.join(', ');
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'Sim' : 'Não';
+  }
+  if (field.type === 'scale_eva' && typeof value === 'number') {
+    return `${value}/10`;
+  }
+  if (field.type === 'scale_mrc' && typeof value === 'number') {
+    const mrcMap: Record<number, string> = {
+      0: '0 — Sem contração',
+      1: '1 — Esboço',
+      2: '2 — Sem gravidade',
+      3: '3 — Contra gravidade',
+      4: '4 — Resistência mod.',
+      5: '5 — Normal',
+    };
+    return mrcMap[value] ?? String(value);
+  }
+  if (field.type === 'date' && typeof value === 'string') {
+    return formatDocumentDate(value);
+  }
+  return `${value}${field.unit ? ` ${field.unit}` : ''}`;
+}
+
+export function compactNormativeBasis(
+  basis: readonly string[] | undefined
+): string[] {
+  if (!basis || basis.length === 0) {
+    return [...CLINICAL_NORMATIVE_SHORT];
+  }
+  // If strings include long descriptions after em-dash, trim to crisp citations for letterhead
+  return basis.map((entry) => {
+    const idx = entry.indexOf('—');
+    return idx > 0 ? entry.slice(0, idx).trim() : entry.trim();
+  });
+}
+
+export function printWithDocumentTitle(documentTitle: string) {
+  if (typeof window === 'undefined') return;
+  const previousTitle = document.title;
+  document.title = documentTitle;
+
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    document.title = previousTitle;
+    window.removeEventListener('afterprint', restore);
+  };
+
+  window.addEventListener('afterprint', restore);
+  setTimeout(() => {
+    window.print();
+    setTimeout(restore, 1500);
+  }, 60);
+}
+
 export function triggerHtmlDownload(filename: string, html: string) {
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -74,173 +184,394 @@ export function triggerHtmlDownload(filename: string, html: string) {
 }
 
 const SHARED_A4_CSS = `
-  @page { size: A4; margin: 14mm; }
+  @page { size: A4 portrait; margin: 12mm 14mm 14mm 14mm; }
   * { box-sizing: border-box; }
-  body {
-    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #f1f5f9;
     color: #0f172a;
-    background: #ffffff;
-    margin: 28px;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    font-size: 12px;
     line-height: 1.5;
-    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page-sheet {
+    max-width: 820px;
+    margin: 24px auto;
+    background: #ffffff;
+    padding: 36px 40px 32px;
+    border: 1px solid #cbd5e1;
+    border-top: 4px solid #065f46;
   }
   .doc-header {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 16px;
-    border-bottom: 2px solid #0f172a;
-    padding-bottom: 12px;
-    margin-bottom: 16px;
+    gap: 20px;
+    border-bottom: 1.5px solid #0f172a;
+    padding-bottom: 14px;
+    margin-bottom: 18px;
   }
   .doc-brand {
     display: flex;
     align-items: center;
     gap: 14px;
     min-width: 0;
-  }
-  .doc-logo-box {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    max-width: 140px;
-    height: 54px;
-    padding: 4px;
-    border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    background: #ffffff;
-    flex-shrink: 0;
+    flex: 1 1 auto;
   }
   .doc-logo {
-    max-height: 46px;
-    max-width: 130px;
+    max-height: 50px;
+    max-width: 132px;
     object-fit: contain;
+    flex-shrink: 0;
   }
   .doc-eyebrow {
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 700;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.11em;
     text-transform: uppercase;
-    color: #047857;
-    margin: 0 0 2px;
+    color: #065f46;
+    margin: 0 0 3px;
   }
   h1 {
-    font-size: 18px;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
     margin: 0 0 3px;
     color: #0f172a;
+    line-height: 1.2;
   }
   .doc-normative {
     margin: 0;
-    font-size: 11px;
+    font-size: 10.5px;
     color: #475569;
   }
   .doc-stamp {
-    border: 1px solid #cbd5e1;
-    background: #f8fafc;
-    border-radius: 6px;
-    padding: 8px 10px;
-    text-align: right;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
-    color: #334155;
     flex-shrink: 0;
+    border-left: 1px solid #cbd5e1;
+    padding-left: 14px;
+    text-align: right;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+    line-height: 1.5;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
   }
   .doc-stamp strong {
     display: block;
+    font-size: 10.5px;
+    font-weight: 700;
     color: #0f172a;
+    margin-bottom: 1px;
   }
-  h2 {
-    font-size: 14px;
+
+  /* Identification Ledger */
+  .id-ledger {
+    border-top: 1px solid #cbd5e1;
     border-bottom: 1px solid #cbd5e1;
-    padding-bottom: 4px;
-    margin: 20px 0 10px;
-    color: #0f172a;
-  }
-  .meta {
     background: #f8fafc;
-    border: 1px solid #cbd5e1;
-    padding: 12px;
-    border-radius: 6px;
-    margin-bottom: 16px;
-    font-size: 12px;
+    margin-bottom: 20px;
   }
-  .meta-grid {
+  .id-ledger-title {
+    padding: 6px 12px;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #475569;
+  }
+  .id-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px 14px;
   }
-  .card {
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    padding: 12px;
-    margin-bottom: 12px;
+  .id-cell {
+    padding: 8px 12px;
+    border-right: 1px solid #e2e8f0;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .id-cell:nth-child(3n) { border-right: none; }
+  .id-cell:nth-last-child(-n+3) { border-bottom: none; }
+  .id-label {
+    display: block;
+    font-size: 9px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #64748b;
+    margin-bottom: 2px;
+  }
+  .id-value {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #0f172a;
+    word-break: break-word;
+  }
+  .mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Section Headings */
+  .section-heading {
+    margin: 22px 0 10px;
+    padding-bottom: 5px;
+    border-bottom: 1.5px solid #0f172a;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .section-heading h2 {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #0f172a;
+  }
+  .section-count {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 10px;
+    color: #64748b;
+  }
+
+  /* Encounters Table */
+  table.ledger-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    margin-bottom: 14px;
+  }
+  table.ledger-table thead { display: table-header-group; }
+  table.ledger-table tr { break-inside: avoid; page-break-inside: avoid; }
+  table.ledger-table th {
+    background: #f8fafc;
+    border-top: 1px solid #cbd5e1;
+    border-bottom: 1px solid #94a3b8;
+    padding: 7px 8px;
+    text-align: left;
+    font-size: 9.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #334155;
+  }
+  table.ledger-table td {
+    border-bottom: 1px solid #e2e8f0;
+    padding: 7px 8px;
+    vertical-align: top;
+    color: #1e293b;
+  }
+  table.ledger-table tbody tr:last-child td {
+    border-bottom: 1px solid #cbd5e1;
+  }
+
+  /* Clinical Record Entry (Evaluation / Evolution) */
+  .record-block {
+    border-top: 1px solid #cbd5e1;
+    border-bottom: 1px solid #cbd5e1;
+    margin-bottom: 16px;
+    padding: 12px 0;
     page-break-inside: avoid;
+    break-inside: avoid;
   }
-  .card-head {
+  .record-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .record-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0;
+  }
+  .record-meta {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 10px;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* CBDF & Diagnosis Strip */
+  .diagnosis-strip {
+    background: #f8fafc;
+    border-top: 1px solid #e2e8f0;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 18px;
+  }
+  .diagnosis-item-label {
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #065f46;
+    margin-bottom: 2px;
+  }
+  .diagnosis-item-val {
+    font-size: 11.5px;
+    color: #0f172a;
+    white-space: pre-line;
+  }
+
+  /* Structured Section Fields Table */
+  .sub-section {
+    margin-top: 12px;
+  }
+  .sub-section-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #0f172a;
+    background: #f8fafc;
+    border-top: 1px solid #e2e8f0;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 5px 10px;
+    margin: 0;
+  }
+  .kv-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+  }
+  .kv-table td {
+    padding: 6px 10px;
+    border-bottom: 1px solid #f1f5f9;
+    vertical-align: top;
+  }
+  .kv-table td.kv-key {
+    width: 40%;
+    font-weight: 600;
+    color: #334155;
+  }
+  .kv-table td.kv-val {
+    color: #0f172a;
+    white-space: pre-line;
+  }
+
+  .prose-block {
+    margin-bottom: 10px;
+  }
+  .prose-label {
+    font-size: 9.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #475569;
+    margin-bottom: 3px;
+  }
+  .prose-body {
+    font-size: 11.5px;
+    color: #0f172a;
+    white-space: pre-line;
+    margin: 0;
+  }
+
+  .restricted-notice {
+    border: 1px dashed #cbd5e1;
+    background: #f8fafc;
+    padding: 8px 12px;
+    font-size: 11px;
+    color: #475569;
+    margin-top: 8px;
+  }
+  .rectification-note {
+    border-top: 1px solid #fcd34d;
+    border-bottom: 1px solid #fcd34d;
+    background: #fffbeb;
+    padding: 8px 12px;
+    margin-top: 10px;
+    font-size: 11px;
+    color: #451a03;
+  }
+  .author-attestation {
+    margin-top: 10px;
+    padding-top: 6px;
+    border-top: 1px dashed #cbd5e1;
     display: flex;
     justify-content: space-between;
     gap: 12px;
-    border-bottom: 1px solid #e2e8f0;
-    padding-bottom: 6px;
-    margin-bottom: 8px;
-    font-size: 12px;
-  }
-  .field-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 14px;
-    margin: 6px 0 0;
-    padding-left: 16px;
-  }
-  .rect {
-    background: #fffbeb;
-    border: 1px solid #fde68a;
-    padding: 8px;
-    border-radius: 4px;
-    margin-top: 8px;
-    font-size: 12px;
-  }
-  .restricted-box {
-    background: #f8fafc;
-    border: 1px solid #cbd5e1;
-    padding: 8px 10px;
-    border-radius: 4px;
-    margin-top: 8px;
-    font-size: 12px;
-  }
-  .sig {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 10px;
     color: #475569;
-    border-top: 1px solid #e2e8f0;
+  }
+
+  .empty-state {
+    font-size: 11.5px;
+    color: #64748b;
+    padding: 8px 0;
+    margin: 0;
+  }
+
+  /* Formal Signature & Authenticity Footer */
+  .signature-block {
+    margin-top: 28px;
+    padding-top: 12px;
+    display: flex;
+    justify-content: flex-end;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .signature-line-box {
+    width: 280px;
+    text-align: center;
+  }
+  .signature-rule {
+    border-top: 1px solid #0f172a;
     padding-top: 6px;
-    margin-top: 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+  .signature-sub {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 10px;
+    color: #475569;
+    margin-top: 2px;
   }
   .doc-footer {
     border-top: 1px solid #cbd5e1;
-    margin-top: 22px;
+    margin-top: 20px;
     padding-top: 10px;
-    font-size: 11px;
+    font-size: 10px;
     color: #475569;
+    line-height: 1.45;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 12px;
-    margin-bottom: 12px;
+  .doc-footer strong {
+    display: block;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #0f172a;
+    margin-bottom: 2px;
   }
-  th, td {
-    border: 1px solid #cbd5e1;
-    padding: 6px 8px;
-    text-align: left;
-    vertical-align: top;
-  }
-  th {
-    background: #f1f5f9;
-    font-weight: 600;
-  }
+
   @media print {
-    body { margin: 0; }
+    html, body { background: #ffffff; }
+    .page-sheet {
+      max-width: none;
+      margin: 0;
+      padding: 0;
+      border: none;
+      border-top: 3px solid #065f46;
+      padding-top: 10px;
+    }
   }
 `;
 
@@ -251,8 +582,12 @@ function renderDocumentShell(params: {
   logoSrc: string | null;
   normativeText?: string;
   stampLines: string[];
-  metaHtml: string;
+  metaTitle?: string;
+  metaItems: Array<{ label: string; value: string; mono?: boolean }>;
   bodyHtml: string;
+  signerName?: string | null;
+  signerCouncil?: string | null;
+  signerStamp?: string | null;
   footerNotice: string;
 }): string {
   const {
@@ -260,12 +595,37 @@ function renderDocumentShell(params: {
     eyebrow,
     organizationName,
     logoSrc,
-    normativeText = CLINICAL_NORMATIVE_BASIS.join(' · '),
+    normativeText = CLINICAL_NORMATIVE_SHORT.join(' · '),
     stampLines,
-    metaHtml,
+    metaTitle = 'Identificação do Paciente e Registro de Emissão',
+    metaItems,
     bodyHtml,
+    signerName,
+    signerCouncil,
+    signerStamp,
     footerNotice,
   } = params;
+
+  const metaCellsHtml = metaItems
+    .map(
+      (item) => `<div class="id-cell">
+        <span class="id-label">${escapeHtml(item.label)}</span>
+        <span class="id-value${item.mono ? ' mono' : ''}">${escapeHtml(item.value)}</span>
+      </div>`
+    )
+    .join('');
+
+  const signatureHtml = signerName
+    ? `<div class="signature-block">
+        <div class="signature-line-box">
+          <div class="signature-rule">${escapeHtml(signerName)}</div>
+          <div class="signature-sub">
+            ${escapeHtml(signerCouncil || 'Registro profissional não informado')}
+            ${signerStamp ? ` · ${escapeHtml(signerStamp)}` : ''}
+          </div>
+        </div>
+      </div>`
+    : '';
 
   return `<!doctype html>
 <html lang="pt-BR">
@@ -275,31 +635,45 @@ function renderDocumentShell(params: {
 <style>${SHARED_A4_CSS}</style>
 </head>
 <body>
-  <header class="doc-header">
-    <div class="doc-brand">
-      ${
-        logoSrc
-          ? `<div class="doc-logo-box"><img class="doc-logo" src="${logoSrc}" alt="Logotipo ${escapeHtml(organizationName)}"/></div>`
-          : ''
-      }
-      <div>
-        <p class="doc-eyebrow">${escapeHtml(eyebrow)}</p>
-        <h1>${escapeHtml(organizationName)}</h1>
-        <p class="doc-normative">${escapeHtml(normativeText)}</p>
+  <div class="page-sheet">
+    <header class="doc-header">
+      <div class="doc-brand">
+        ${
+          logoSrc
+            ? `<img class="doc-logo" src="${logoSrc}" alt="Logotipo ${escapeHtml(organizationName)}"/>`
+            : ''
+        }
+        <div>
+          <p class="doc-eyebrow">${escapeHtml(eyebrow)}</p>
+          <h1>${escapeHtml(organizationName)}</h1>
+          <p class="doc-normative">${escapeHtml(normativeText)}</p>
+        </div>
       </div>
-    </div>
-    <div class="doc-stamp">
-      ${stampLines
-        .map((line, i) => (i === 0 ? `<strong>${escapeHtml(line)}</strong>` : `<div>${escapeHtml(line)}</div>`))
-        .join('')}
-    </div>
-  </header>
-  <section class="meta">${metaHtml}</section>
-  ${bodyHtml}
-  <footer class="doc-footer">
-    <strong>Termo de Autenticidade, Imutabilidade e Conformidade LGPD</strong>
-    <div>${escapeHtml(footerNotice)}</div>
-  </footer>
+      <div class="doc-stamp">
+        ${stampLines
+          .map((line, i) =>
+            i === 0
+              ? `<strong>${escapeHtml(line)}</strong>`
+              : `<div>${escapeHtml(line)}</div>`
+          )
+          .join('')}
+      </div>
+    </header>
+
+    <section class="id-ledger">
+      <div class="id-ledger-title">${escapeHtml(metaTitle)}</div>
+      <div class="id-grid">${metaCellsHtml}</div>
+    </section>
+
+    ${bodyHtml}
+
+    ${signatureHtml}
+
+    <footer class="doc-footer">
+      <strong>Termo de Autenticidade, Imutabilidade e Conformidade LGPD</strong>
+      <div>${escapeHtml(footerNotice)}</div>
+    </footer>
+  </div>
 </body>
 </html>`;
 }
@@ -316,6 +690,7 @@ export function buildOfficialDossierHtml(
   const clinicLogoSrc = getSafeLogoSrc(dossier.organization.logo_url);
   const profLogoSrc = getSafeLogoSrc(dossier.issuedBy.logoUrl);
   const headerLogoSrc = clinicLogoSrc ?? profLogoSrc;
+  const normativeText = compactNormativeBasis(dossier.normativeBasis).join(' · ');
 
   const apptsHtml = scope.includeAppointments
     ? dossier.appointments
@@ -324,11 +699,11 @@ export function buildOfficialDossierHtml(
             APPOINTMENT_STATUS_META[a.status as AppointmentStatus]?.label ??
             a.status;
           return `<tr>
-            <td>${escapeHtml(formatDocumentDateTime(a.starts_at, tz))}</td>
+            <td class="mono" style="white-space:nowrap;">${escapeHtml(formatDocumentDateTime(a.starts_at, tz))}</td>
             <td>${escapeHtml(a.service_name || a.specialty_name || 'Atendimento Clínico')}</td>
-            <td>${escapeHtml(a.professional_name)}${a.professional_council ? ` (${escapeHtml(a.professional_council)})` : ''}</td>
-            <td>${escapeHtml(a.unit_name || 'Principal')}</td>
-            <td>${escapeHtml(st)}${a.has_finalized_evolution ? ' · Evolução assinada' : ''}</td>
+            <td>${escapeHtml(a.professional_name)}${a.professional_council ? `<br/><span class="mono" style="font-size:10px;color:#64748b;">${escapeHtml(a.professional_council)}</span>` : ''}</td>
+            <td>${escapeHtml(a.unit_name || 'Unidade Principal')}</td>
+            <td><strong>${escapeHtml(st)}</strong>${a.has_finalized_evolution ? '<br/><span style="font-size:10px;color:#065f46;">Evolução assinada</span>' : ''}</td>
           </tr>`;
         })
         .join('')
@@ -343,39 +718,52 @@ export function buildOfficialDossierHtml(
           const sectionsHtml = sections
             .map((sec) => {
               if (sec.is_restricted_to_author && !evaluation.viewerIsAuthor) {
-                return `<p><strong>${escapeHtml(sec.title)}:</strong> <em>[Conteúdo sigiloso reservado ao autor — LGPD Art. 11]</em></p>`;
+                return `<div class="restricted-notice"><strong>${escapeHtml(sec.title)}:</strong> Conteúdo sigiloso reservado ao autor responsável (LGPD Art. 11).</div>`;
               }
-              const fieldsHtml = sec.fields
+              const rowsHtml = sec.fields
                 .map((f) => {
-                  const val = evaluation.answers?.[f.id];
-                  if (val === undefined || val === null || val === '') return '';
-                  const fmt = Array.isArray(val)
-                    ? val.join(', ')
-                    : typeof val === 'boolean'
-                      ? val
-                        ? 'Sim'
-                        : 'Não'
-                      : `${val}${f.unit ? ` ${f.unit}` : ''}`;
-                  return `<li><strong>${escapeHtml(f.label)}:</strong> ${escapeHtml(fmt)}</li>`;
+                  const formatted = formatEvaluationAnswerText(
+                    f,
+                    evaluation.answers?.[f.id]
+                  );
+                  if (!formatted) return '';
+                  return `<tr>
+                    <td class="kv-key">${escapeHtml(f.label)}</td>
+                    <td class="kv-val">${escapeHtml(formatted)}</td>
+                  </tr>`;
                 })
                 .filter(Boolean)
                 .join('');
-              return fieldsHtml
-                ? `<div style="margin-top:8px;"><strong>${escapeHtml(sec.title)}</strong><ul class="field-grid">${fieldsHtml}</ul></div>`
+              return rowsHtml
+                ? `<div class="sub-section">
+                    <div class="sub-section-title">${escapeHtml(sec.title)}</div>
+                    <table class="kv-table"><tbody>${rowsHtml}</tbody></table>
+                  </div>`
                 : '';
             })
             .join('');
 
-          return `<div class="card">
-            <div class="card-head">
-              <strong>${escapeHtml(evaluation.template_name)} (v${escapeHtml(evaluation.template_version_number)})</strong>
-              <span>Concluída (UTC): ${escapeHtml(evaluation.finalized_at_utc)}</span>
+          return `<div class="record-block">
+            <div class="record-header">
+              <p class="record-title">${escapeHtml(evaluation.template_name)} · Versão ${escapeHtml(evaluation.template_version_number)}</p>
+              <span class="record-meta">Concluída em ${escapeHtml(formatDocumentUtcShort(evaluation.finalized_at_utc))}</span>
             </div>
-            <p><strong>Diagnóstico Fisioterapêutico:</strong> ${escapeHtml(evaluation.functional_diagnosis || '—')}</p>
-            <p><strong>CBDF:</strong> ${escapeHtml(evaluation.cbdf_code || '—')} ${evaluation.cbdf_description ? `— ${escapeHtml(evaluation.cbdf_description)}` : ''}</p>
-            ${evaluation.shared_summary ? `<p><strong>Síntese Multiprofissional:</strong> ${escapeHtml(evaluation.shared_summary)}</p>` : ''}
+            <div class="diagnosis-strip">
+              <div>
+                <div class="diagnosis-item-label">Diagnóstico Fisioterapêutico</div>
+                <div class="diagnosis-item-val">${escapeHtml(evaluation.functional_diagnosis || 'Não informado')}</div>
+              </div>
+              <div>
+                <div class="diagnosis-item-label">Classificação CBDF (COFFITO)</div>
+                <div class="diagnosis-item-val"><span class="mono" style="font-weight:700;">${escapeHtml(evaluation.cbdf_code || '—')}</span>${evaluation.cbdf_description ? ` — ${escapeHtml(evaluation.cbdf_description)}` : ''}</div>
+              </div>
+            </div>
+            ${evaluation.shared_summary ? `<div class="prose-block"><div class="prose-label">Síntese Multiprofissional</div><p class="prose-body">${escapeHtml(evaluation.shared_summary)}</p></div>` : ''}
             ${sectionsHtml}
-            <p class="sig">Autoria Inalterável: ${escapeHtml(evaluation.author_name)} · Registro: ${escapeHtml(evaluation.author_council_number || 'Não informado')}</p>
+            <div class="author-attestation">
+              <span>Autoria Inalterável: ${escapeHtml(evaluation.author_name)}</span>
+              <span>Registro: ${escapeHtml(evaluation.author_council_number || 'Não informado')}</span>
+            </div>
           </div>`;
         })
         .join('')
@@ -386,64 +774,118 @@ export function buildOfficialDossierHtml(
         .map((ev) => {
           const rectsHtml = (ev.rectifications ?? [])
             .map(
-              (r) => `<div class="rect">
-                <strong>Nota de Retificação (${escapeHtml(r.created_at_utc)} UTC)</strong> — ${escapeHtml(r.author_name)} (${escapeHtml(r.author_council_number || '—')})<br/>
+              (r) => `<div class="rectification-note">
+                <strong>Nota de Retificação · ${escapeHtml(formatDocumentUtcShort(r.created_at_utc))}</strong> — ${escapeHtml(r.author_name)} (${escapeHtml(r.author_council_number || '—')})<br/>
                 <em>Justificativa:</em> ${escapeHtml(r.justification)}<br/>
-                ${escapeHtml(r.rectified_content)}
+                <span style="white-space:pre-line;">${escapeHtml(r.rectified_content)}</span>
               </div>`
             )
             .join('');
-          return `<div class="card">
-            <div class="card-head">
-              <strong>Sessão: ${escapeHtml(formatDocumentDateTime(ev.appointment_starts_at || ev.created_at, tz))}${ev.service_name ? ` · ${escapeHtml(ev.service_name)}` : ''}</strong>
-              <span>Conclusão (UTC): ${escapeHtml(ev.finalized_at_utc || ev.created_at)}</span>
+          return `<div class="record-block">
+            <div class="record-header">
+              <p class="record-title">Sessão de ${escapeHtml(formatDocumentDateTime(ev.appointment_starts_at || ev.created_at, tz))}${ev.service_name ? ` · ${escapeHtml(ev.service_name)}` : ''}</p>
+              <span class="record-meta">Assinada em ${escapeHtml(formatDocumentUtcShort(ev.finalized_at_utc || ev.created_at))}</span>
             </div>
-            <p style="white-space:pre-line;"><strong>Evolução Compartilhada (SharedClinicalNote):</strong><br/>${escapeHtml(ev.shared_clinical_note)}</p>
-            ${ev.procedures_performed ? `<p><strong>Condutas / Recursos aplicados:</strong> ${escapeHtml(ev.procedures_performed)}</p>` : ''}
-            ${ev.patient_response ? `<p><strong>Resposta clínica:</strong> ${escapeHtml(ev.patient_response)}</p>` : ''}
-            ${ev.eva_before !== null || ev.eva_after !== null ? `<p><strong>EVA:</strong> Pré ${escapeHtml(ev.eva_before ?? '—')}/10 · Pós ${escapeHtml(ev.eva_after ?? '—')}/10</p>` : ''}
+            <div class="prose-block">
+              <div class="prose-label">Evolução Clínica Compartilhada (SharedClinicalNote)</div>
+              <p class="prose-body">${escapeHtml(ev.shared_clinical_note)}</p>
+            </div>
+            ${
+              ev.procedures_performed || ev.patient_response || ev.eva_before !== null || ev.eva_after !== null
+                ? `<table class="kv-table" style="margin-top:8px;"><tbody>
+                    ${ev.procedures_performed ? `<tr><td class="kv-key">Condutas / Recursos Aplicados</td><td class="kv-val">${escapeHtml(ev.procedures_performed)}</td></tr>` : ''}
+                    ${ev.patient_response ? `<tr><td class="kv-key">Resposta Clínica</td><td class="kv-val">${escapeHtml(ev.patient_response)}</td></tr>` : ''}
+                    ${ev.eva_before !== null || ev.eva_after !== null || ev.adherence_level ? `<tr><td class="kv-key">Parâmetros Clínicos</td><td class="kv-val mono">EVA Pré: ${escapeHtml(ev.eva_before ?? '—')}/10 · EVA Pós: ${escapeHtml(ev.eva_after ?? '—')}/10${ev.adherence_level ? ` · Adesão: ${escapeHtml(ADHERENCE_LABELS[ev.adherence_level])}` : ''}</td></tr>` : ''}
+                  </tbody></table>`
+                : ''
+            }
             ${
               ev.restricted_clinical_record
-                ? `<div class="restricted-box"><strong>Registro Restrito (${escapeHtml(ev.restricted_category || 'Autor')}):</strong><br/>${escapeHtml(ev.restricted_clinical_record)}</div>`
+                ? `<div class="restricted-notice"><strong>Registro Restrito (${escapeHtml(ev.restricted_category || 'Autor')}):</strong><br/><span style="white-space:pre-line;">${escapeHtml(ev.restricted_clinical_record)}</span></div>`
                 : ev.restrictedRecordHidden
-                  ? `<p><em>[Registro Restrito preservado ao autor — LGPD Art. 11]</em></p>`
+                  ? `<div class="restricted-notice">Registro Restrito preservado exclusivamente ao autor responsável (LGPD Art. 11).</div>`
                   : ''
             }
             ${rectsHtml}
-            <p class="sig">Autoria Inalterável: ${escapeHtml(ev.author_name)} · Registro: ${escapeHtml(ev.author_council_number || '—')} · IP: ${escapeHtml(ev.source_ip)}</p>
+            <div class="author-attestation">
+              <span>Autoria Inalterável: ${escapeHtml(ev.author_name)} · ${escapeHtml(ev.author_council_number || 'Registro não informado')}</span>
+              <span>IP: ${escapeHtml(ev.source_ip)}</span>
+            </div>
           </div>`;
         })
         .join('')
     : '';
 
-  const metaHtml = `<div class="meta-grid">
-    <div><strong>Paciente:</strong> ${escapeHtml(dossier.patient.name)}</div>
-    <div><strong>CPF / Identificador:</strong> ${escapeHtml(dossier.patient.cpf || (dossier.patient.alt_identifier_value ? `${dossier.patient.alt_identifier_type || 'Doc'}: ${dossier.patient.alt_identifier_value}` : 'Não informado'))}</div>
-    <div><strong>Situação:</strong> ${escapeHtml(PATIENT_STATUS_META[dossier.patient.status]?.label ?? dossier.patient.status)}</div>
-    <div><strong>Nascimento:</strong> ${escapeHtml(dossier.patient.birth_date || 'Não informado')}</div>
-    <div><strong>Contato:</strong> ${escapeHtml(dossier.patient.phone || dossier.patient.email || '—')}</div>
-    <div><strong>Emitido por:</strong> ${escapeHtml(dossier.issuedBy.name)}${dossier.issuedBy.councilNumber ? ` (${escapeHtml(dossier.issuedBy.councilNumber)})` : ''}</div>
-  </div>`;
+  const patientIdentifier =
+    dossier.patient.cpf ||
+    (dossier.patient.alt_identifier_value
+      ? `${dossier.patient.alt_identifier_type || 'Doc'}: ${dossier.patient.alt_identifier_value}`
+      : 'Não informado');
 
   const bodyHtml = `
-    ${scope.includeAppointments ? `<h2>I. Registro Cronológico de Atendimentos (Encounters)</h2>${apptsHtml ? `<table><thead><tr><th>Data/Hora</th><th>Serviço/Especialidade</th><th>Profissional</th><th>Unidade</th><th>Situação</th></tr></thead><tbody>${apptsHtml}</tbody></table>` : '<p>Nenhum atendimento registrado.</p>'}` : ''}
-    ${scope.includeEvaluations ? `<h2>II. Avaliações Clínicas Estruturadas e Diagnóstico CBDF</h2>${evalsHtml || '<p>Nenhuma avaliação concluída.</p>'}` : ''}
-    ${scope.includeEvolutions ? `<h2>III. Evoluções Clínicas Diárias e Notas de Retificação</h2>${evolsHtml || '<p>Nenhuma evolução clínica concluída.</p>'}` : ''}
+    ${
+      scope.includeAppointments
+        ? `<div class="section-heading"><h2>I. Registro Cronológico de Atendimentos</h2><span class="section-count">${dossier.appointments.length} registro(s)</span></div>
+          ${
+            apptsHtml
+              ? `<table class="ledger-table"><thead><tr><th>Data / Hora</th><th>Serviço / Especialidade</th><th>Profissional</th><th>Unidade</th><th>Situação</th></tr></thead><tbody>${apptsHtml}</tbody></table>`
+              : '<p class="empty-state">Nenhum atendimento registrado para este paciente.</p>'
+          }`
+        : ''
+    }
+    ${
+      scope.includeEvaluations
+        ? `<div class="section-heading"><h2>II. Avaliações Clínicas Estruturadas e CBDF</h2><span class="section-count">${dossier.evaluations.length} avaliação(ões)</span></div>
+          ${evalsHtml || '<p class="empty-state">Nenhuma avaliação clínica concluída.</p>'}`
+        : ''
+    }
+    ${
+      scope.includeEvolutions
+        ? `<div class="section-heading"><h2>III. Evoluções Clínicas Diárias e Retificações</h2><span class="section-count">${dossier.evolutions.length} evolução(ões)</span></div>
+          ${evolsHtml || '<p class="empty-state">Nenhuma evolução clínica concluída.</p>'}`
+        : ''
+    }
   `;
 
   return renderDocumentShell({
     title: `Prontuário Clínico Oficial — ${dossier.patient.name}`,
-    eyebrow: 'Prontuário Clínico Oficial — Registro Normatizado',
+    eyebrow: 'Prontuário Clínico Oficial · Registro Normatizado',
     organizationName: dossier.organization.name,
     logoSrc: headerLogoSrc,
-    normativeText: dossier.normativeBasis.join(' · '),
+    normativeText,
     stampLines: [
-      `COD: ${dossier.verificationCode}`,
-      `Emissão UTC: ${dossier.issuedAtUtc}`,
-      `IP: ${dossier.issuedBy.sourceIp}`,
+      `VERIFICADOR ${dossier.verificationCode}`,
+      `Emissão: ${formatDocumentDateTime(dossier.issuedAtUtc, tz)}`,
+      `UTC: ${formatDocumentUtcShort(dossier.issuedAtUtc)}`,
+      `Origem IP: ${dossier.issuedBy.sourceIp}`,
     ],
-    metaHtml,
+    metaItems: [
+      { label: 'Paciente', value: dossier.patient.name },
+      { label: 'CPF / Identificador', value: patientIdentifier, mono: true },
+      {
+        label: 'Situação Cadastral',
+        value:
+          PATIENT_STATUS_META[dossier.patient.status]?.label ??
+          dossier.patient.status,
+      },
+      {
+        label: 'Data de Nascimento',
+        value: formatDocumentDate(dossier.patient.birth_date, tz),
+        mono: true,
+      },
+      {
+        label: 'Contato',
+        value: dossier.patient.phone || dossier.patient.email || '—',
+      },
+      {
+        label: 'Responsável pela Emissão',
+        value: `${dossier.issuedBy.name}${dossier.issuedBy.councilNumber ? ` (${dossier.issuedBy.councilNumber})` : ''}`,
+      },
+    ],
     bodyHtml,
+    signerName: dossier.issuedBy.name,
+    signerCouncil: dossier.issuedBy.councilNumber,
+    signerStamp: `COD ${dossier.verificationCode}`,
     footerNotice: `${dossier.lgpdNotice} · IP de emissão: ${dossier.issuedBy.sourceIp}`,
   });
 }
@@ -474,54 +916,56 @@ export function buildEvaluationHtml(params: {
   const sectionsHtml = orderedSections
     .map((sec) => {
       if (sec.is_restricted_to_author && !params.viewerIsAuthor) {
-        return `<div class="card"><div class="card-head"><strong>${escapeHtml(sec.title)}</strong><span>Sigilo LGPD</span></div><p><em>Conteúdo confidencial reservado ao autor responsável (LGPD Art. 11).</em></p></div>`;
+        return `<div class="sub-section">
+          <div class="sub-section-title">${escapeHtml(sec.title)} · Sigilo LGPD</div>
+          <div class="restricted-notice">Conteúdo confidencial reservado exclusivamente ao autor responsável (LGPD Art. 11).</div>
+        </div>`;
       }
-      const fieldsHtml = sec.fields
+      const rowsHtml = sec.fields
         .map((f) => {
-          const val = params.answers?.[f.id];
-          if (val === undefined || val === null || val === '') return '';
-          const fmt = Array.isArray(val)
-            ? val.join(', ')
-            : typeof val === 'boolean'
-              ? val
-                ? 'Sim'
-                : 'Não'
-              : `${val}${f.unit ? ` ${f.unit}` : ''}`;
-          return `<li><strong>${escapeHtml(f.label)}:</strong> ${escapeHtml(fmt)}</li>`;
+          const formatted = formatEvaluationAnswerText(f, params.answers?.[f.id]);
+          if (!formatted) return '';
+          return `<tr>
+            <td class="kv-key">${escapeHtml(f.label)}</td>
+            <td class="kv-val">${escapeHtml(formatted)}</td>
+          </tr>`;
         })
         .filter(Boolean)
         .join('');
 
-      return `<div class="card">
-        <div class="card-head">
-          <strong>${escapeHtml(sec.title)}</strong>
-          ${sec.is_restricted_to_author ? '<span>Restrito ao autor (LGPD)</span>' : ''}
-        </div>
-        ${fieldsHtml ? `<ul class="field-grid">${fieldsHtml}</ul>` : '<p style="color:#64748b;margin:0;">Nenhum campo preenchido nesta seção.</p>'}
+      return `<div class="sub-section">
+        <div class="sub-section-title">${escapeHtml(sec.title)}${sec.is_restricted_to_author ? ' · Restrito ao autor (LGPD)' : ''}</div>
+        ${
+          rowsHtml
+            ? `<table class="kv-table"><tbody>${rowsHtml}</tbody></table>`
+            : '<p class="empty-state" style="padding-left:10px;">Nenhum parâmetro registrado nesta seção.</p>'
+        }
       </div>`;
     })
     .join('');
 
-  const metaHtml = `<div class="meta-grid">
-    <div><strong>Paciente:</strong> ${escapeHtml(params.patient.name)}</div>
-    <div><strong>CPF:</strong> ${escapeHtml(params.patient.cpf || 'Não informado')}</div>
-    <div><strong>Modelo:</strong> ${escapeHtml(params.templateName)} (v${escapeHtml(params.templateVersion.version_number)})</div>
-    <div><strong>Profissional Autor:</strong> ${escapeHtml(params.authorName)}</div>
-    <div><strong>Conselho:</strong> ${escapeHtml(params.authorCouncilNumber || 'Não informado')}</div>
-    <div><strong>Conclusão (UTC):</strong> ${escapeHtml(params.evaluation.finalized_at_utc || 'Rascunho')}</div>
-  </div>`;
-
   const bodyHtml = `
-    <h2>I. Respostas Estruturadas da Avaliação</h2>
-    ${sectionsHtml}
-    <h2>II. Diagnóstico Fisioterapêutico Funcional e CBDF</h2>
-    <div class="card">
-      <p><strong>Código CBDF:</strong> ${escapeHtml(params.cbdfCode || '—')} ${params.cbdfDescription ? `— ${escapeHtml(params.cbdfDescription)}` : ''}</p>
-      <p style="white-space:pre-line;"><strong>Diagnóstico Fisioterapêutico:</strong> ${escapeHtml(params.functionalDiagnosis || '—')}</p>
-      ${params.sharedSummary ? `<p style="white-space:pre-line;"><strong>Síntese Multiprofissional:</strong> ${escapeHtml(params.sharedSummary)}</p>` : ''}
-      ${params.procedureCode ? `<p><strong>Referência Administrativa (TUSS/RNPF):</strong> ${escapeHtml(params.procedureCode)}${params.procedureDescription ? ` — ${escapeHtml(params.procedureDescription)}` : ''}</p>` : ''}
-      <p class="sig">Autoria Inalterável: ${escapeHtml(params.authorName)} · Registro: ${escapeHtml(params.authorCouncilNumber || 'Não informado')} · Conclusão UTC: ${escapeHtml(params.evaluation.finalized_at_utc || '—')}</p>
+    <div class="section-heading">
+      <h2>I. Diagnóstico Fisioterapêutico Funcional e Classificação CBDF</h2>
     </div>
+    <div class="diagnosis-strip">
+      <div>
+        <div class="diagnosis-item-label">Código e Descrição CBDF</div>
+        <div class="diagnosis-item-val"><span class="mono" style="font-weight:700;">${escapeHtml(params.cbdfCode || '—')}</span>${params.cbdfDescription ? ` — ${escapeHtml(params.cbdfDescription)}` : ''}</div>
+      </div>
+      <div>
+        <div class="diagnosis-item-label">Diagnóstico Fisioterapêutico</div>
+        <div class="diagnosis-item-val">${escapeHtml(params.functionalDiagnosis || '—')}</div>
+      </div>
+    </div>
+    ${params.sharedSummary ? `<div class="prose-block"><div class="prose-label">Síntese Compartilhada Multiprofissional</div><p class="prose-body">${escapeHtml(params.sharedSummary)}</p></div>` : ''}
+    ${params.procedureCode ? `<div class="prose-block"><div class="prose-label">Referência Administrativa (TUSS / RNPF)</div><p class="prose-body mono">${escapeHtml(params.procedureCode)}${params.procedureDescription ? ` — ${escapeHtml(params.procedureDescription)}` : ''}</p></div>` : ''}
+
+    <div class="section-heading">
+      <h2>II. Registro Estruturado da Avaliação</h2>
+      <span class="section-count">${orderedSections.length} seção(ões)</span>
+    </div>
+    ${sectionsHtml}
   `;
 
   return renderDocumentShell({
@@ -530,12 +974,33 @@ export function buildEvaluationHtml(params: {
     organizationName: params.organizationName,
     logoSrc,
     stampLines: [
+      `REGISTRO ${params.evaluation.id.slice(0, 8).toUpperCase()}`,
       `${params.templateName} v${params.templateVersion.version_number}`,
-      `ID: ${params.evaluation.id.slice(0, 8).toUpperCase()}`,
-      `UTC: ${params.evaluation.finalized_at_utc || new Date().toISOString()}`,
+      `Conclusão: ${formatDocumentUtcShort(params.evaluation.finalized_at_utc)}`,
     ],
-    metaHtml,
+    metaItems: [
+      { label: 'Paciente', value: params.patient.name },
+      { label: 'CPF', value: params.patient.cpf || 'Não informado', mono: true },
+      {
+        label: 'Protocolo Homologado',
+        value: `${params.templateName} (v${params.templateVersion.version_number})`,
+      },
+      { label: 'Profissional Autor', value: params.authorName },
+      {
+        label: 'Conselho Profissional',
+        value: params.authorCouncilNumber || 'Não informado',
+        mono: true,
+      },
+      {
+        label: 'Data de Conclusão',
+        value: formatDocumentUtcShort(params.evaluation.finalized_at_utc),
+        mono: true,
+      },
+    ],
     bodyHtml,
+    signerName: params.authorName,
+    signerCouncil: params.authorCouncilNumber,
+    signerStamp: formatDocumentUtcShort(params.evaluation.finalized_at_utc),
     footerNotice: DEFAULT_CLINICAL_LGPD_NOTICE,
   });
 }
@@ -565,19 +1030,10 @@ export function buildEvolutionHtml(params: {
 }): string {
   const logoSrc = getSafeLogoSrc(params.organizationLogoUrl);
 
-  const metaHtml = `<div class="meta-grid">
-    <div><strong>Paciente:</strong> ${escapeHtml(params.patientName)}</div>
-    <div><strong>CPF:</strong> ${escapeHtml(params.patientCpf || 'Não informado')}</div>
-    <div><strong>Atendimento:</strong> ${escapeHtml(formatDocumentDateTime(params.sessionStartsAt, params.timeZone))}</div>
-    <div><strong>Serviço:</strong> ${escapeHtml(params.serviceName || 'Atendimento Clínico')}</div>
-    <div><strong>Autor:</strong> ${escapeHtml(params.authorName)} (${escapeHtml(params.authorCouncilNumber || '—')})</div>
-    <div><strong>Conclusão (UTC):</strong> ${escapeHtml(params.evolution.finalized_at_utc || 'Rascunho')}</div>
-  </div>`;
-
   const rectsHtml = params.rectifications
     .map(
-      (r) => `<div class="rect">
-        <strong>Nota de Retificação (${escapeHtml(r.created_at_utc)} UTC)</strong> — ${escapeHtml(r.author_name)} (${escapeHtml(r.author_council_number || '—')}) · IP: ${escapeHtml(r.source_ip)}<br/>
+      (r) => `<div class="rectification-note">
+        <strong>Nota de Retificação · ${escapeHtml(formatDocumentUtcShort(r.created_at_utc))}</strong> — ${escapeHtml(r.author_name)} (${escapeHtml(r.author_council_number || '—')}) · IP: ${escapeHtml(r.source_ip)}<br/>
         <em>Justificativa:</em> ${escapeHtml(r.justification)}<br/>
         <span style="white-space:pre-line;">${escapeHtml(r.rectified_content)}</span>
       </div>`
@@ -585,31 +1041,40 @@ export function buildEvolutionHtml(params: {
     .join('');
 
   const bodyHtml = `
-    <h2>I. Evolução Clínica Compartilhada (SharedClinicalNote)</h2>
-    <div class="card">
-      <p style="white-space:pre-line;margin-top:0;"><strong>Quadro Atual e Evolução:</strong><br/>${escapeHtml(params.sharedClinicalNote)}</p>
-      ${params.proceduresPerformed ? `<p><strong>Condutas e Recursos Aplicados:</strong> ${escapeHtml(params.proceduresPerformed)}</p>` : ''}
-      ${params.patientResponse ? `<p><strong>Resposta Clínica:</strong> ${escapeHtml(params.patientResponse)}</p>` : ''}
-      ${
-        params.evaBefore !== null || params.evaAfter !== null || params.adherenceLevel
-          ? `<p><strong>Parâmetros:</strong> EVA Pré ${escapeHtml(params.evaBefore ?? '—')}/10 · EVA Pós ${escapeHtml(params.evaAfter ?? '—')}/10${
-              params.adherenceLevel
-                ? ` · Adesão: ${escapeHtml(ADHERENCE_LABELS[params.adherenceLevel])}`
-                : ''
-            }</p>`
-          : ''
-      }
-      ${params.nextSessionPlan ? `<p><strong>Planejamento Próxima Sessão:</strong> ${escapeHtml(params.nextSessionPlan)}</p>` : ''}
-      ${
-        params.restrictedClinicalRecord
-          ? `<div class="restricted-box"><strong>Registro Restrito (${escapeHtml(params.restrictedCategory)}):</strong><br/><span style="white-space:pre-line;">${escapeHtml(params.restrictedClinicalRecord)}</span></div>`
-          : params.restrictedRecordHidden
-            ? `<p><em>[Registro Restrito preservado ao autor — LGPD Art. 11]</em></p>`
-            : ''
-      }
-      <p class="sig">Autoria Inalterável: ${escapeHtml(params.authorName)} · Registro: ${escapeHtml(params.authorCouncilNumber || '—')} · IP: ${escapeHtml(params.evolution.source_ip || '—')}</p>
+    <div class="section-heading">
+      <h2>I. Evolução Clínica Compartilhada (SharedClinicalNote)</h2>
     </div>
-    ${rectsHtml ? `<h2>II. Notas de Retificação Rastreáveis</h2>${rectsHtml}` : ''}
+    <div class="prose-block">
+      <div class="prose-label">Quadro Atual e Evolução Funcional</div>
+      <p class="prose-body">${escapeHtml(params.sharedClinicalNote)}</p>
+    </div>
+
+    <table class="kv-table" style="margin-top:12px;">
+      <tbody>
+        ${params.proceduresPerformed ? `<tr><td class="kv-key">Condutas e Recursos Terapêuticos</td><td class="kv-val">${escapeHtml(params.proceduresPerformed)}</td></tr>` : ''}
+        ${params.patientResponse ? `<tr><td class="kv-key">Resposta Clínica e Tolerância</td><td class="kv-val">${escapeHtml(params.patientResponse)}</td></tr>` : ''}
+        ${
+          params.evaBefore !== null || params.evaAfter !== null || params.adherenceLevel
+            ? `<tr><td class="kv-key">Parâmetros Objetivos</td><td class="kv-val mono">EVA Pré: ${escapeHtml(params.evaBefore ?? '—')}/10 · EVA Pós: ${escapeHtml(params.evaAfter ?? '—')}/10${
+                params.adherenceLevel
+                  ? ` · Adesão: ${escapeHtml(ADHERENCE_LABELS[params.adherenceLevel])}`
+                  : ''
+              }</td></tr>`
+            : ''
+        }
+        ${params.nextSessionPlan ? `<tr><td class="kv-key">Planejamento Próxima Sessão</td><td class="kv-val">${escapeHtml(params.nextSessionPlan)}</td></tr>` : ''}
+      </tbody>
+    </table>
+
+    ${
+      params.restrictedClinicalRecord
+        ? `<div class="restricted-notice" style="margin-top:14px;"><strong>Registro Restrito (${escapeHtml(params.restrictedCategory)}):</strong><br/><span style="white-space:pre-line;">${escapeHtml(params.restrictedClinicalRecord)}</span></div>`
+        : params.restrictedRecordHidden
+          ? `<div class="restricted-notice" style="margin-top:14px;">Registro Restrito (RestrictedClinicalRecord) preservado exclusivamente ao autor (LGPD Art. 11).</div>`
+          : ''
+    }
+
+    ${rectsHtml ? `<div class="section-heading"><h2>II. Notas de Retificação Rastreáveis</h2><span class="section-count">${params.rectifications.length} adendo(s)</span></div>${rectsHtml}` : ''}
   `;
 
   return renderDocumentShell({
@@ -619,11 +1084,35 @@ export function buildEvolutionHtml(params: {
     logoSrc,
     stampLines: [
       `EVOLUÇÃO #${params.evolution.id.slice(0, 8).toUpperCase()}`,
-      `UTC: ${params.evolution.finalized_at_utc || new Date().toISOString()}`,
-      `IP: ${params.evolution.source_ip || '—'}`,
+      `UTC: ${formatDocumentUtcShort(params.evolution.finalized_at_utc)}`,
+      `Origem IP: ${params.evolution.source_ip || '—'}`,
     ],
-    metaHtml,
+    metaItems: [
+      { label: 'Paciente', value: params.patientName },
+      { label: 'CPF', value: params.patientCpf || 'Não informado', mono: true },
+      {
+        label: 'Data do Atendimento',
+        value: formatDocumentDateTime(params.sessionStartsAt, params.timeZone),
+        mono: true,
+      },
+      {
+        label: 'Serviço Realizado',
+        value: params.serviceName || 'Atendimento Clínico',
+      },
+      {
+        label: 'Profissional Autor',
+        value: `${params.authorName}${params.authorCouncilNumber ? ` (${params.authorCouncilNumber})` : ''}`,
+      },
+      {
+        label: 'Conclusão (UTC)',
+        value: formatDocumentUtcShort(params.evolution.finalized_at_utc),
+        mono: true,
+      },
+    ],
     bodyHtml,
+    signerName: params.authorName,
+    signerCouncil: params.authorCouncilNumber,
+    signerStamp: formatDocumentUtcShort(params.evolution.finalized_at_utc),
     footerNotice: DEFAULT_CLINICAL_LGPD_NOTICE,
   });
 }

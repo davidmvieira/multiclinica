@@ -26,6 +26,9 @@ import OfficialDossierModal from '@/components/clinical/official-dossier-modal';
 import {
   buildEvaluationHtml,
   buildFileSlug,
+  formatDocumentUtcShort,
+  formatEvaluationAnswerText,
+  printWithDocumentTitle,
   triggerHtmlDownload,
 } from '@/lib/clinical/print-template';
 import {
@@ -269,9 +272,9 @@ export default function EvaluationFormRenderer({
         setNotice(
           'Evento EXPORT_PDF registrado na auditoria LGPD. Abrindo visualização de impressão.'
         );
-        setTimeout(() => {
-          window.print();
-        }, 120);
+        printWithDocumentTitle(
+          `Avaliacao_Fisioterapeutica_-_${patient.name}`
+        );
       } else if (action === 'SHARE_SUMMARY' && typeof data.shareText === 'string') {
         setSharePreview(data.shareText);
         try {
@@ -341,24 +344,11 @@ export default function EvaluationFormRenderer({
 
   return (
     <>
-      <div className={officialExportOpen ? 'space-y-6 print:hidden' : 'space-y-6'}>
-        {/* Standardized Institutional Print Header (with clinic logo) */}
-        <OfficialDocumentHeader
-          className="hidden print:block"
-          eyebrow="Ficha Oficial de Avaliação Fisioterapêutica & CBDF"
-          organizationName={organizationName}
-          organizationLogoUrl={organizationLogoUrl}
-          stampTitle={`${templateName} v${templateVersion.version_number}`}
-          stampDetails={[
-            initialEvaluation?.id
-              ? `ID: ${initialEvaluation.id.slice(0, 8).toUpperCase()}`
-              : 'Rascunho',
-            `Conclusão UTC: ${initialEvaluation?.finalized_at_utc ?? 'Em preenchimento'}`,
-          ]}
-        />
-
-        {/* Top Toolbar */}
-        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between print:border-slate-300">
+      <div className={officialExportOpen ? 'print:hidden' : ''}>
+        {/* Interactive Screen Editor (Hidden on Print) */}
+        <div className="space-y-6 print:hidden">
+          {/* Top Toolbar */}
+          <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <button
               type="button"
@@ -1090,7 +1080,208 @@ export default function EvaluationFormRenderer({
         </section>
       )}
 
-        <OfficialDocumentFooter className="hidden print:flex" />
+        </div>
+
+        {/* Dedicated Institutional Print-Only Sheet */}
+        <article className="hidden space-y-5 text-slate-950 print:block">
+          <OfficialDocumentHeader
+            eyebrow="Ficha Oficial de Avaliação Fisioterapêutica & CBDF"
+            organizationName={organizationName}
+            organizationLogoUrl={organizationLogoUrl}
+            stampTitle={
+              initialEvaluation?.id
+                ? `REGISTRO ${initialEvaluation.id.slice(0, 8).toUpperCase()}`
+                : 'RASCUNHO CLÍNICO'
+            }
+            stampDetails={[
+              `${templateName} v${templateVersion.version_number}`,
+              `Conclusão: ${formatDocumentUtcShort(initialEvaluation?.finalized_at_utc)}`,
+            ]}
+          />
+
+          <section className="border-y border-slate-300 bg-slate-50/70 print-avoid-break">
+            <div className="border-b border-slate-200 px-3 py-1.5 text-[9.5px] font-bold uppercase tracking-[0.09em] text-slate-600">
+              Identificação do Paciente e Registro Profissional
+            </div>
+            <div className="grid grid-cols-3">
+              <div className="border-r border-b border-slate-200 px-3 py-2">
+                <span className="block text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                  Paciente
+                </span>
+                <span className="mt-0.5 block text-xs font-bold text-slate-950">
+                  {patient.name}
+                </span>
+              </div>
+              <div className="border-r border-b border-slate-200 px-3 py-2">
+                <span className="block text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                  CPF
+                </span>
+                <span className="mt-0.5 block font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                  {patient.cpf || 'Não informado'}
+                </span>
+              </div>
+              <div className="border-b border-slate-200 px-3 py-2">
+                <span className="block text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                  Protocolo Homologado
+                </span>
+                <span className="mt-0.5 block text-xs font-semibold text-slate-900">
+                  {templateName} (v{templateVersion.version_number})
+                </span>
+              </div>
+              <div className="border-r border-slate-200 px-3 py-2">
+                <span className="block text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                  Profissional Autor
+                </span>
+                <span className="mt-0.5 block text-xs font-semibold text-slate-900">
+                  {authorNameDisplay}
+                </span>
+              </div>
+              <div className="border-r border-slate-200 px-3 py-2">
+                <span className="block text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                  Conselho Profissional
+                </span>
+                <span className="mt-0.5 block font-mono text-xs font-medium text-slate-900 tabular-nums">
+                  {authorCouncilNumber || 'Não informado'}
+                </span>
+              </div>
+              <div className="px-3 py-2">
+                <span className="block text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                  Data de Conclusão (UTC)
+                </span>
+                <span className="mt-0.5 block font-mono text-xs font-medium text-slate-900 tabular-nums">
+                  {formatDocumentUtcShort(initialEvaluation?.finalized_at_utc)}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <div className="border-b-[1.5px] border-slate-900 pb-1">
+              <h2 className="text-xs font-bold uppercase tracking-[0.06em] text-slate-950">
+                I. Diagnóstico Fisioterapêutico Funcional e Classificação CBDF
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 border-y border-slate-200 bg-slate-50/70 px-3 py-2.5 print-avoid-break">
+              <div>
+                <span className="block text-[9px] font-bold uppercase tracking-wider text-emerald-800">
+                  Código e Descrição CBDF
+                </span>
+                <p className="mt-0.5 text-xs text-slate-950">
+                  <span className="font-mono font-bold">{cbdfCode || '—'}</span>
+                  {cbdfDescription ? ` — ${cbdfDescription}` : ''}
+                </p>
+              </div>
+              <div>
+                <span className="block text-[9px] font-bold uppercase tracking-wider text-emerald-800">
+                  Diagnóstico Fisioterapêutico
+                </span>
+                <p className="mt-0.5 whitespace-pre-line text-xs text-slate-950">
+                  {functionalDiagnosis || '—'}
+                </p>
+              </div>
+            </div>
+
+            {sharedSummary && (
+              <div className="print-avoid-break">
+                <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+                  Síntese Compartilhada Multiprofissional
+                </p>
+                <p className="mt-0.5 whitespace-pre-line text-xs text-slate-900">
+                  {sharedSummary}
+                </p>
+              </div>
+            )}
+
+            {procedureCode && (
+              <div className="print-avoid-break">
+                <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+                  Referência Administrativa (TUSS / RNPF)
+                </p>
+                <p className="mt-0.5 font-mono text-xs text-slate-900">
+                  {procedureCode}
+                  {procedureDescription ? ` — ${procedureDescription}` : ''}
+                </p>
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-3">
+            <div className="flex items-baseline justify-between border-b-[1.5px] border-slate-900 pb-1">
+              <h2 className="text-xs font-bold uppercase tracking-[0.06em] text-slate-950">
+                II. Registro Estruturado da Avaliação
+              </h2>
+              <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                {orderedSections.length} seção(ões)
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              {orderedSections.map((section) => {
+                const isRestrictedBlocked =
+                  section.is_restricted_to_author &&
+                  (!viewerIsAuthor || restrictedSet.has(section.id));
+
+                if (isRestrictedBlocked) {
+                  return (
+                    <div key={section.id} className="print-avoid-break">
+                      <div className="border-y border-slate-200 bg-slate-50 px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-wide text-slate-900">
+                        {section.title} · Sigilo LGPD
+                      </div>
+                      <div className="border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600">
+                        Conteúdo confidencial reservado exclusivamente ao autor responsável (LGPD Art. 11).
+                      </div>
+                    </div>
+                  );
+                }
+
+                const filledFields = section.fields.filter((f) => {
+                  const v = answers[f.id];
+                  return v !== undefined && v !== null && v !== '';
+                });
+
+                return (
+                  <div key={section.id} className="print-avoid-break">
+                    <div className="border-y border-slate-200 bg-slate-50 px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-wide text-slate-900">
+                      {section.title}
+                      {section.is_restricted_to_author
+                        ? ' · Restrito ao autor (LGPD)'
+                        : ''}
+                    </div>
+                    {filledFields.length === 0 ? (
+                      <p className="px-2.5 py-1.5 text-[11px] text-slate-500">
+                        Nenhum parâmetro registrado nesta seção.
+                      </p>
+                    ) : (
+                      <table className="w-full border-collapse text-[11.5px]">
+                        <tbody className="divide-y divide-slate-100">
+                          {filledFields.map((f) => (
+                            <tr key={f.id}>
+                              <td className="w-[42%] px-2.5 py-1.5 align-top font-medium text-slate-600">
+                                {f.label}
+                              </td>
+                              <td className="px-2.5 py-1.5 align-top whitespace-pre-line text-slate-950">
+                                {formatEvaluationAnswerText(f, answers[f.id])}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <OfficialDocumentFooter
+            signerName={authorNameDisplay}
+            signerCouncil={authorCouncilNumber}
+            signerStamp={formatDocumentUtcShort(
+              initialEvaluation?.finalized_at_utc
+            )}
+          />
+        </article>
       </div>
 
       {officialExportOpen && (
