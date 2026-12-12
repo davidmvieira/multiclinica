@@ -1,3 +1,4 @@
+import type { OrganizationDashboardConfig } from '@/lib/dashboard/config';
 import type {
   AgendaOrganization,
   AgendaProfessional,
@@ -51,6 +52,8 @@ export interface SettingsPayload {
   settingsMigrationPending: boolean;
   serviceTypesMigrationPending?: boolean;
   logoMigrationPending?: boolean;
+  dashboardConfigMigrationPending?: boolean;
+  dashboardConfig?: OrganizationDashboardConfig;
   members: SettingsMember[];
   units: SettingsUnit[];
   professionals: SettingsProfessional[];

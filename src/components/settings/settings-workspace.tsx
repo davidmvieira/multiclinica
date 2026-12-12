@@ -10,6 +10,8 @@ import {
   Clock,
   Copy,
   Database,
+  LayoutDashboard,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
@@ -35,6 +37,14 @@ import PlanSettingsPanel from '@/components/supabase/plan-settings-panel';
 import LogoUploader from '@/components/ui/logo-uploader';
 import { ROLE_LABELS } from '@/lib/agenda/constants';
 import { getSafeLogoSrc } from '@/lib/branding/logo';
+import {
+  CONFIGURABLE_DASHBOARD_ROLES,
+  type ConfigurableDashboardRole,
+  DEFAULT_DASHBOARD_CONFIG,
+  type OrganizationDashboardConfig,
+  type RoleDashboardConfig,
+  sanitizeDashboardConfig,
+} from '@/lib/dashboard/config';
 import { BILLING_ORIGIN_META } from '@/lib/financeiro/server';
 import type { AgendaService, AgendaSpecialty, MemberRole } from '@/types/agenda';
 import type { BillingOrigin } from '@/types/financeiro';
@@ -45,7 +55,13 @@ import type {
   SettingsUnit,
 } from '@/types/settings';
 
-type SettingsTab = 'users' | 'professionals' | 'units' | 'services' | 'clinic';
+type SettingsTab =
+  | 'users'
+  | 'professionals'
+  | 'units'
+  | 'services'
+  | 'dashboard'
+  | 'clinic';
 
 type ConfirmAction =
   | { type: 'remove_user'; member: SettingsMember }
@@ -108,6 +124,10 @@ export default function SettingsWorkspace() {
   const [copiedSection6Sql, setCopiedSection6Sql] = useState(false);
   const [copiedSection11Sql, setCopiedSection11Sql] = useState(false);
   const [copiedSection12Sql, setCopiedSection12Sql] = useState(false);
+  const [copiedSection13Sql, setCopiedSection13Sql] = useState(false);
+  const [dashboardConfig, setDashboardConfig] =
+    useState<OrganizationDashboardConfig>(DEFAULT_DASHBOARD_CONFIG);
+  const [savingDashboardConfig, setSavingDashboardConfig] = useState(false);
   const [newClinicName, setNewClinicName] = useState('');
   const [creatingClinic, setCreatingClinic] = useState(false);
 
@@ -170,6 +190,11 @@ export default function SettingsWorkspace() {
           );
           setClinicLogoUrl(data.organization.logo_url ?? null);
         }
+        if (data.dashboardConfig) {
+          setDashboardConfig(sanitizeDashboardConfig(data.dashboardConfig));
+        } else {
+          setDashboardConfig(DEFAULT_DASHBOARD_CONFIG);
+        }
         if (!data.isAdmin) {
           setTab('clinic');
         }
@@ -190,6 +215,7 @@ export default function SettingsWorkspace() {
       requestedTab === 'professionals' ||
       requestedTab === 'units' ||
       requestedTab === 'services' ||
+      requestedTab === 'dashboard' ||
       requestedTab === 'clinic'
     ) {
       setTab(requestedTab);
@@ -405,6 +431,77 @@ export default function SettingsWorkspace() {
       setTimeout(() => setCopiedSection12Sql(false), 3000);
     } catch {
       setError('Não foi possível copiar o script SQL automaticamente.');
+    }
+  }
+
+  async function handleCopySection13Sql() {
+    try {
+      const res = await fetch('/api/settings/sql?section=13');
+      const data = await res.json();
+      if (!res.ok || !data.sql) {
+        setError('Não foi possível obter o script técnico de atualização.');
+        return;
+      }
+      await navigator.clipboard.writeText(data.sql);
+      setCopiedSection13Sql(true);
+      setTimeout(() => setCopiedSection13Sql(false), 3000);
+    } catch {
+      setError('Não foi possível copiar o script SQL automaticamente.');
+    }
+  }
+
+  function handleToggleDashboardModule(
+    roleKey: ConfigurableDashboardRole,
+    moduleKey: keyof RoleDashboardConfig
+  ) {
+    setDashboardConfig((prev) =>
+      sanitizeDashboardConfig({
+        ...prev,
+        [roleKey]: {
+          ...prev[roleKey],
+          [moduleKey]: !prev[roleKey][moduleKey],
+        },
+      })
+    );
+  }
+
+  function handleResetDashboardDefaults() {
+    setDashboardConfig(DEFAULT_DASHBOARD_CONFIG);
+    setNotice(
+      'Padrão recomendado restaurado na tela. Clique em "Salvar módulos do painel" para aplicar.'
+    );
+  }
+
+  async function handleSaveDashboardConfig() {
+    if (!canManageAdmins || !payload?.organization) return;
+    setError(null);
+    setNotice(null);
+    setSavingDashboardConfig(true);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: clinicName.trim() || payload.organization.name,
+          timezone: clinicTimezone,
+          dashboardConfig,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(
+          data.error ?? 'Não foi possível salvar a configuração do painel.'
+        );
+        return;
+      }
+      window.dispatchEvent(new CustomEvent('iatris:org-changed'));
+      await loadSettings(
+        'Módulos da Visão Geral e tarefas na agenda atualizados por perfil.'
+      );
+    } catch {
+      setError('Falha de conexão ao salvar módulos do painel.');
+    } finally {
+      setSavingDashboardConfig(false);
     }
   }
 
@@ -851,7 +948,7 @@ export default function SettingsWorkspace() {
             Atualizar
           </button>
 
-          {isAdmin && tab !== 'clinic' && (
+          {isAdmin && tab !== 'clinic' && tab !== 'dashboard' && (
             <button
               type="button"
               onClick={handlePrimaryAction}
@@ -942,7 +1039,8 @@ export default function SettingsWorkspace() {
       {isAdmin &&
         (payload?.settingsMigrationPending ||
           payload?.serviceTypesMigrationPending ||
-          payload?.logoMigrationPending) && (
+          payload?.logoMigrationPending ||
+          payload?.dashboardConfigMigrationPending) && (
           <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-5 py-4 text-sm text-amber-950">
             <div className="flex items-center gap-2 font-semibold">
               <Database
@@ -1030,6 +1128,34 @@ export default function SettingsWorkspace() {
                       <>
                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                         Copiar SQL (Seção 12)
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {payload?.dashboardConfigMigrationPending && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong className="font-semibold">Seção 13 do sql.md:</strong>{' '}
+                    Módulos configuráveis do painel por perfil (
+                    <code className="rounded bg-amber-100 px-1">dashboard_config</code>)
+                    e tarefas vinculadas ao profissional com data na Agenda.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySection13Sql()}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-50 whitespace-nowrap"
+                  >
+                    {copiedSection13Sql ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        Seção 13 copiada
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        Copiar SQL (Seção 13)
                       </>
                     )}
                   </button>
@@ -1176,6 +1302,21 @@ export default function SettingsWorkspace() {
               <span className="font-mono text-xs text-slate-400 tabular-nums">
                 {activeServicesCount}
               </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'dashboard'}
+              onClick={() => setTab('dashboard')}
+              className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                tab === 'dashboard'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutDashboard className="h-4 w-4" aria-hidden="true" />
+              <span>Painel por Perfil</span>
             </button>
           </>
         )}
@@ -2256,6 +2397,249 @@ export default function SettingsWorkspace() {
                 )}
               </>
             )}
+          </section>
+        )}
+
+        {/* TAB: PAINEL POR PERFIL (MODULAR DASHBOARD CONFIG) */}
+        {tab === 'dashboard' && isAdmin && (
+          <section className="space-y-6">
+            <div className="rounded-xl border border-slate-200 bg-white p-6">
+              <div className="flex flex-col gap-4 border-b border-slate-100 pb-5 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Módulos da Visão Geral por perfil de acesso
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    Defina quais blocos cada perfil visualiza em{' '}
+                    <strong className="font-semibold text-slate-800">Visão Geral</strong>{' '}
+                    e se as tarefas com data aparecem na{' '}
+                    <strong className="font-semibold text-slate-800">Agenda</strong>.
+                    O administrador principal mantém acesso integral a todos os indicadores.
+                  </p>
+                </div>
+
+                {canManageAdmins && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleResetDashboardDefaults}
+                      disabled={savingDashboardConfig}
+                      className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      Restaurar padrão
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveDashboardConfig()}
+                      disabled={savingDashboardConfig}
+                      className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {savingDashboardConfig
+                        ? 'Salvando...'
+                        : 'Salvar módulos do painel'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {!canManageAdmins && (
+                <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                  Apenas o administrador principal da clínica pode alterar as
+                  permissões de módulos do painel.
+                </div>
+              )}
+
+              <div className="mt-5 grid gap-4 md:grid-cols-2">
+                {CONFIGURABLE_DASHBOARD_ROLES.map((roleKey) => {
+                  const cfg = dashboardConfig[roleKey];
+                  const isClinicalRestricted =
+                    roleKey === 'reception' || roleKey === 'financial';
+                  const canCompareRevenueByProf =
+                    roleKey === 'unit_manager' || roleKey === 'financial';
+                  const isProfessionalOnlyScope = roleKey === 'professional';
+
+                  const moduleRows: Array<{
+                    key: keyof RoleDashboardConfig;
+                    label: string;
+                    helper: string;
+                    lockedOff?: boolean;
+                    lockReason?: string;
+                  }> = [
+                    {
+                      key: 'show_appointments_metrics',
+                      label: 'Indicadores de atendimentos',
+                      helper: isProfessionalOnlyScope
+                        ? 'Quantitativo de sessões e comparecimento vinculados ao próprio profissional.'
+                        : 'Volume de atendimentos agendados, realizados e taxa de comparecimento.',
+                    },
+                    {
+                      key: 'show_clinical_pendencies',
+                      label: 'Pendências clínicas e evoluções',
+                      helper: isProfessionalOnlyScope
+                        ? 'Alertas apenas das próprias evoluções pendentes.'
+                        : 'Sessões realizadas sem evolução clínica registrada.',
+                      lockedOff: isClinicalRestricted,
+                      lockReason:
+                        'Bloqueado pela LGPD: perfil sem acesso a dados clínicos.',
+                    },
+                    {
+                      key: 'show_financial_summary',
+                      label: isProfessionalOnlyScope
+                        ? 'Faturamento ligado apenas ao próprio perfil'
+                        : 'Informações financeiras operacionais',
+                      helper: isProfessionalOnlyScope
+                        ? 'Exibe somente receita prevista, recebida e saldo em aberto dos seus atendimentos.'
+                        : 'Exibe resumo de faturamento previsto, recebido e pendências.',
+                    },
+                    {
+                      key: 'show_revenue_by_professional',
+                      label: 'Arrecadação por profissional',
+                      helper:
+                        'Detalhamento comparativo de receita por cada profissional da clínica.',
+                      lockedOff: !canCompareRevenueByProf,
+                      lockReason: isProfessionalOnlyScope
+                        ? 'Bloqueado: profissional vê apenas o próprio faturamento.'
+                        : 'Disponível apenas para Gestor de Unidade e Financeiro.',
+                    },
+                    {
+                      key: 'show_tasks_section',
+                      label: 'Lista de tarefas na Visão Geral',
+                      helper:
+                        'Permite criar e concluir tarefas vinculadas ao profissional com data.',
+                    },
+                    {
+                      key: 'show_tasks_on_agenda',
+                      label: 'Exibir tarefas com data na Agenda',
+                      helper:
+                        'Mostra tarefas com data definida diretamente nas visões da Agenda.',
+                    },
+                    {
+                      key: 'show_daily_digest',
+                      label: 'Resumo do dia (base para alertas)',
+                      helper:
+                        'Lista a agenda e tarefas do dia com cópia rápida para envio.',
+                    },
+                  ];
+
+                  const roleScopeNote =
+                    roleKey === 'professional'
+                      ? 'Escopo individual: filtra sessões, evoluções, finanças e tarefas do próprio profissional.'
+                      : roleKey === 'reception'
+                        ? 'Escopo operacional: sem acesso a prontuários ou evoluções clínicas.'
+                        : roleKey === 'financial'
+                          ? 'Escopo financeiro: sem acesso a prontuários ou evoluções clínicas.'
+                          : roleKey === 'unit_manager'
+                            ? 'Escopo gerencial da unidade configurada.'
+                            : 'Escopo administrativo delegado conforme módulos liberados.';
+
+                  return (
+                    <div
+                      key={roleKey}
+                      className="rounded-xl border border-slate-200 bg-white p-4"
+                    >
+                      <div className="border-b border-slate-100 pb-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-bold text-slate-900">
+                            {ROLE_LABELS[roleKey]}
+                          </h3>
+                          <span className="text-[11px] font-medium text-slate-500">
+                            {roleKey === 'professional'
+                              ? 'Escopo próprio'
+                              : isClinicalRestricted
+                                ? 'Isolado (LGPD)'
+                                : 'Configurável'}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {roleScopeNote}
+                        </p>
+                      </div>
+
+                      <div className="mt-3 divide-y divide-slate-100">
+                        {moduleRows.map((item) => {
+                          const checked = item.lockedOff
+                            ? false
+                            : Boolean(cfg[item.key]);
+                          const disabled =
+                            !canManageAdmins || Boolean(item.lockedOff);
+
+                          return (
+                            <label
+                              key={item.key}
+                              className={`flex items-start justify-between gap-3 py-2.5 ${
+                                disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                                  <span>{item.label}</span>
+                                  {item.lockedOff && (
+                                    <Lock
+                                      className="h-3 w-3 shrink-0 text-slate-400"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                                  {item.lockedOff ? item.lockReason : item.helper}
+                                </p>
+                              </div>
+
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={disabled}
+                                onChange={() =>
+                                  handleToggleDashboardModule(roleKey, item.key)
+                                }
+                                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 text-emerald-600 focus:ring-emerald-600 disabled:cursor-not-allowed"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <section className="rounded-xl border border-slate-200 bg-slate-50/80 px-5 py-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                    <Database
+                      className="h-4 w-4 shrink-0 text-emerald-700"
+                      aria-hidden="true"
+                    />
+                    SQL do Painel por Perfil e Tarefas na Agenda (Seção 13 do sql.md)
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Adiciona a coluna <code className="rounded bg-slate-200/70 px-1 font-mono text-[11px]">dashboard_config</code>{' '}
+                    em <code className="rounded bg-slate-200/70 px-1 font-mono text-[11px]">organizations</code>{' '}
+                    e vincula tarefas (<code className="rounded bg-slate-200/70 px-1 font-mono text-[11px]">todos</code>)
+                    a profissionais, datas e horários na Agenda.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopySection13Sql()}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  {copiedSection13Sql ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                      Seção 13 copiada
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      Copiar SQL (Seção 13)
+                    </>
+                  )}
+                </button>
+              </div>
+            </section>
           </section>
         )}
 

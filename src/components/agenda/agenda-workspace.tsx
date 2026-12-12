@@ -6,8 +6,10 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Clock,
   HelpCircle,
+  Loader2,
   Lock,
   Palette,
   PlayCircle,
@@ -41,6 +43,7 @@ import type {
   AgendaWorkspacePayload,
   AppointmentStatus,
 } from '@/types/agenda';
+import type { TodoItem } from '@/types/supabase';
 
 type ViewMode = 'day' | 'week' | 'month' | 'list' | 'programacao';
 type ScopeMode = 'general' | 'individual';
@@ -213,6 +216,18 @@ export default function AgendaWorkspace() {
   const [rescheduleError, setRescheduleError] = useState<string | null>(null);
   const [rescheduling, setRescheduling] = useState(false);
 
+  // Dated tasks linked to professionals on Agenda
+  const [showTaskModal, setShowTaskModal] = useState(false);
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskProfId, setTaskProfId] = useState('');
+  const [taskDueDate, setTaskDueDate] = useState('');
+  const [taskDueTime, setTaskDueTime] = useState('');
+  const [savingTask, setSavingTask] = useState(false);
+  const [taskError, setTaskError] = useState<string | null>(null);
+  const [togglingTaskId, setTogglingTaskId] = useState<string | number | null>(
+    null
+  );
+
   const loadWorkspace = useCallback(async () => {
     setLoadError(null);
     try {
@@ -365,6 +380,27 @@ export default function AgendaWorkspace() {
     filterSpecialtyId,
     filterStatus,
     filterPatientQuery,
+  ]);
+
+  const filteredAgendaTasks = useMemo(() => {
+    if (!workspace?.agendaTasks) return [];
+    const q = filterPatientQuery.trim().toLowerCase();
+    return workspace.agendaTasks.filter((task) => {
+      if (!task.due_date || task.show_on_agenda === false) return false;
+      if (task.professional_id) {
+        if (!filteredProfIds.has(task.professional_id)) return false;
+      } else if (scope === 'individual' || filterProfessionalId) {
+        return false;
+      }
+      if (q && !task.title.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [
+    filterPatientQuery,
+    filterProfessionalId,
+    filteredProfIds,
+    scope,
+    workspace?.agendaTasks,
   ]);
 
   const monthGridDates = useMemo(() => {
@@ -571,6 +607,85 @@ export default function AgendaWorkspace() {
     }
   }
 
+  function openNewTaskModal(defaultDate?: string, defaultProfId?: string) {
+    setTaskError(null);
+    setTaskTitle('');
+    setTaskDueDate(defaultDate || anchorDateStr);
+    setTaskDueTime('');
+    setTaskProfId(
+      defaultProfId ??
+        (filterProfessionalId ||
+          (workspace?.role === 'professional' && !workspace.isAdmin
+            ? workspace.professionals[0]?.id ?? ''
+            : ''))
+    );
+    setShowTaskModal(true);
+  }
+
+  async function handleCreateAgendaTask(e: React.FormEvent) {
+    e.preventDefault();
+    const title = taskTitle.trim();
+    if (!title || !taskDueDate || savingTask) return;
+    setTaskError(null);
+    setSavingTask(true);
+    try {
+      const res = await fetch('/api/supabase/todos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          professionalId: taskProfId || null,
+          dueDate: taskDueDate,
+          dueTime: taskDueTime || null,
+          showOnAgenda: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setTaskError(data.error ?? 'Não foi possível criar a tarefa.');
+        return;
+      }
+      setShowTaskModal(false);
+      await loadWorkspace();
+    } catch {
+      setTaskError('Falha de conexão ao salvar a tarefa.');
+    } finally {
+      setSavingTask(false);
+    }
+  }
+
+  async function handleToggleAgendaTask(task: TodoItem) {
+    if (togglingTaskId === task.id) return;
+    setTogglingTaskId(task.id);
+    try {
+      const res = await fetch('/api/supabase/todos', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: task.id,
+          is_complete: !task.is_complete,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.todo) {
+        setWorkspace((prev) =>
+          prev
+            ? {
+                ...prev,
+                agendaTasks: (prev.agendaTasks ?? []).map((item) =>
+                  item.id === task.id ? (data.todo as TodoItem) : item
+                ),
+              }
+            : prev
+        );
+      }
+    } catch {
+      // Ignore transient error
+    } finally {
+      setTogglingTaskId(null);
+    }
+  }
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -736,6 +851,15 @@ export default function AgendaWorkspace() {
               </ul>
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={() => openNewTaskModal(anchorDateStr)}
+            className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 whitespace-nowrap"
+          >
+            <ClipboardCheck className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+            Nova tarefa
+          </button>
 
           {canCreateAnyBlock && (
             <button
@@ -1126,6 +1250,76 @@ export default function AgendaWorkspace() {
               </thead>
 
               <tbody>
+                {filteredAgendaTasks.some((t) =>
+                  weekDates.includes(t.due_date ?? '')
+                ) && (
+                  <tr className="border-b border-slate-200 bg-amber-50/40">
+                    <td className="sticky left-0 z-10 w-16 border-r border-slate-200 bg-amber-50/70 px-2 py-2 text-right align-top text-[11px] font-semibold text-amber-900">
+                      Tarefas
+                    </td>
+                    {weekDates.map((dStr) => {
+                      const dayTasks = filteredAgendaTasks.filter(
+                        (t) => t.due_date === dStr
+                      );
+                      return (
+                        <td
+                          key={`tasks-${dStr}`}
+                          className="border-r border-slate-200 p-1.5 align-top last:border-r-0"
+                        >
+                          <div className="space-y-1">
+                            {dayTasks.map((task) => {
+                              const busy = togglingTaskId === task.id;
+                              return (
+                                <button
+                                  key={String(task.id)}
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void handleToggleAgendaTask(task)
+                                  }
+                                  className={`flex w-full cursor-pointer items-start gap-1.5 rounded border px-2 py-1 text-left text-[11px] transition ${
+                                    task.is_complete
+                                      ? 'border-slate-200 bg-white/70 text-slate-400 line-through'
+                                      : 'border-amber-200 bg-white text-slate-900 hover:border-emerald-400'
+                                  }`}
+                                >
+                                  <span
+                                    className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                                      task.is_complete
+                                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                                        : 'border-slate-300 bg-white'
+                                    }`}
+                                  >
+                                    {task.is_complete && (
+                                      <Check
+                                        className="h-2.5 w-2.5"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate font-medium">
+                                      {task.due_time
+                                        ? `${task.due_time} · `
+                                        : ''}
+                                      {task.title}
+                                    </span>
+                                    {task.professional_name &&
+                                      scope === 'general' && (
+                                        <span className="block truncate text-[10px] text-slate-500">
+                                          {task.professional_name}
+                                        </span>
+                                      )}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                )}
                 {HOURS.map((hour) => {
                   const hourLabel = `${String(hour).padStart(2, '0')}:00`;
                   return (
@@ -1406,6 +1600,75 @@ export default function AgendaWorkspace() {
                   </thead>
 
                   <tbody>
+                    {filteredAgendaTasks.some(
+                      (t) =>
+                        t.due_date === anchorDateStr &&
+                        t.professional_id !== null
+                    ) && (
+                      <tr className="border-b border-slate-200 bg-amber-50/40">
+                        <td className="sticky left-0 z-10 w-16 border-r border-slate-200 bg-amber-50/70 px-2 py-2 text-right align-top text-[11px] font-semibold text-amber-900">
+                          Tarefas
+                        </td>
+                        {activeColumnsProfs.map((prof) => {
+                          const profTasks = filteredAgendaTasks.filter(
+                            (t) =>
+                              t.due_date === anchorDateStr &&
+                              t.professional_id === prof.id
+                          );
+                          const hiddenOnMobile =
+                            activeColumnsProfs.length > 1 &&
+                            mobileProfId &&
+                            prof.id !== mobileProfId;
+                          return (
+                            <td
+                              key={`prof-tasks-${prof.id}`}
+                              className={`border-r border-slate-200 p-1.5 align-top last:border-r-0 ${
+                                hiddenOnMobile ? 'hidden md:table-cell' : ''
+                              }`}
+                            >
+                              <div className="space-y-1">
+                                {profTasks.map((task) => (
+                                  <button
+                                    key={String(task.id)}
+                                    type="button"
+                                    disabled={togglingTaskId === task.id}
+                                    onClick={() =>
+                                      void handleToggleAgendaTask(task)
+                                    }
+                                    className={`flex w-full cursor-pointer items-start gap-1.5 rounded border px-2 py-1 text-left text-[11px] transition ${
+                                      task.is_complete
+                                        ? 'border-slate-200 bg-white/70 text-slate-400 line-through'
+                                        : 'border-amber-200 bg-white text-slate-900 hover:border-emerald-400'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                                        task.is_complete
+                                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                                          : 'border-slate-300 bg-white'
+                                      }`}
+                                    >
+                                      {task.is_complete && (
+                                        <Check
+                                          className="h-2.5 w-2.5"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                    </span>
+                                    <span className="min-w-0 flex-1 truncate font-medium">
+                                      {task.due_time
+                                        ? `${task.due_time} · `
+                                        : ''}
+                                      {task.title}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    )}
                     {HOURS.map((hour) => {
                       const hourLabel = `${String(hour).padStart(2, '0')}:00`;
                       return (
@@ -1629,6 +1892,9 @@ export default function AgendaWorkspace() {
                   getZonedParts(a.starts_at, timeZone).dateStr === dStr &&
                   a.status !== 'canceled'
               );
+              const dayTasks = filteredAgendaTasks.filter(
+                (t) => t.due_date === dStr
+              );
               const isToday = dStr === todayStr;
 
               return (
@@ -1643,7 +1909,7 @@ export default function AgendaWorkspace() {
                     inCurrentMonth ? 'bg-white' : 'bg-slate-50/50 text-slate-400'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-1">
                     <span
                       className={`font-mono text-xs font-semibold tabular-nums ${
                         isToday
@@ -1653,11 +1919,18 @@ export default function AgendaWorkspace() {
                     >
                       {Number(dStr.slice(8, 10))}
                     </span>
-                    {dayAppts.length > 0 && (
-                      <span className="font-mono text-[11px] font-medium text-emerald-700 tabular-nums">
-                        {dayAppts.length}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                      {dayTasks.length > 0 && (
+                        <span className="text-amber-700 font-medium">
+                          {dayTasks.length}t
+                        </span>
+                      )}
+                      {dayAppts.length > 0 && (
+                        <span className="font-medium text-emerald-700">
+                          {dayAppts.length}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-1.5 space-y-1">
                     {dayAppts.slice(0, 2).map((appt) => {
@@ -1678,6 +1951,17 @@ export default function AgendaWorkspace() {
                         </div>
                       );
                     })}
+                    {dayTasks.slice(0, 1).map((task) => (
+                      <div
+                        key={`mtask-${String(task.id)}`}
+                        className={`truncate rounded border border-amber-200 bg-amber-50/70 px-1.5 py-0.5 text-[10px] font-medium text-amber-950 ${
+                          task.is_complete ? 'line-through opacity-60' : ''
+                        }`}
+                      >
+                        {task.due_time ? `${task.due_time} ` : ''}
+                        {task.title}
+                      </div>
+                    ))}
                     {dayAppts.length > 2 && (
                       <p className="text-[10px] font-medium text-slate-500">
                         +{dayAppts.length - 2} atendimentos
@@ -1693,82 +1977,147 @@ export default function AgendaWorkspace() {
 
       {/* Visão em Lista Cronológica */}
       {view === 'list' && (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          {filteredAppointments.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
-              Nenhum agendamento encontrado para os filtros aplicados.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[700px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    <th className="px-4 py-3">Data e horário</th>
-                    <th className="px-4 py-3">Paciente</th>
-                    <th className="px-4 py-3">Profissional</th>
-                    <th className="px-4 py-3">Serviço</th>
-                    <th className="px-4 py-3">Situação</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredAppointments.map((appt) => {
-                    const start = getZonedParts(appt.starts_at, timeZone);
-                    const end = getZonedParts(appt.ends_at, timeZone);
-                    const patient = workspace.patients.find(
-                      (p) => p.id === appt.patient_id
-                    );
-                    const prof = workspace.professionals.find(
-                      (p) => p.id === appt.professional_id
-                    );
-                    const service = workspace.services.find(
-                      (s) => s.id === appt.service_id
-                    );
-                    const meta = APPOINTMENT_STATUS_META[appt.status];
-
-                    return (
-                      <tr
-                        key={appt.id}
-                        onClick={() =>
-                          setAppointmentModalState({
-                            open: true,
-                            appointment: appt,
-                          })
-                        }
-                        className="cursor-pointer transition hover:bg-slate-50"
+        <div className="space-y-4">
+          {filteredAgendaTasks.length > 0 && (
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="flex items-center justify-between border-b border-slate-200 bg-amber-50/50 px-4 py-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                  Tarefas agendadas ({filteredAgendaTasks.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openNewTaskModal(anchorDateStr)}
+                  className="cursor-pointer text-xs font-semibold text-emerald-700 hover:underline"
+                >
+                  + Nova tarefa
+                </button>
+              </div>
+              <ul className="divide-y divide-slate-100">
+                {filteredAgendaTasks.map((task) => (
+                  <li
+                    key={`list-task-${String(task.id)}`}
+                    className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs sm:text-sm"
+                  >
+                    <button
+                      type="button"
+                      disabled={togglingTaskId === task.id}
+                      onClick={() => void handleToggleAgendaTask(task)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+                    >
+                      <span
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                          task.is_complete
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-slate-300 bg-white'
+                        }`}
                       >
-                        <td className="px-4 py-3 font-mono text-xs text-slate-800 tabular-nums">
-                          {start.dateStr.split('-').reverse().join('/')} ·{' '}
-                          {start.timeStr}–{end.timeStr}
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-slate-900">
-                          {patient?.name ?? 'Paciente'}
-                          {appt.is_fit_in && (
-                            <span className="ml-2 text-xs font-medium text-amber-700">
-                              · Encaixe
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          {prof?.name ?? '—'}
-                        </td>
-                        <td className="px-4 py-3 text-slate-600">
-                          {service?.name ?? 'Atendimento padrão'}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium ${meta.bgClass} ${meta.borderClass} ${meta.textClass}`}
-                          >
-                            <StatusIcon status={appt.status} />
-                            {meta.label}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        {task.is_complete && (
+                          <Check className="h-3 w-3" aria-hidden="true" />
+                        )}
+                      </span>
+                      <span
+                        className={`truncate font-medium ${
+                          task.is_complete
+                            ? 'text-slate-400 line-through'
+                            : 'text-slate-900'
+                        }`}
+                      >
+                        {task.title}
+                      </span>
+                    </button>
+                    <div className="flex items-center gap-2 text-xs text-slate-500 shrink-0">
+                      <span>{task.professional_name ?? 'Equipe'}</span>
+                      <span>·</span>
+                      <span className="font-mono tabular-nums">
+                        {task.due_date
+                          ? task.due_date.split('-').reverse().join('/')
+                          : ''}
+                        {task.due_time ? ` ${task.due_time}` : ''}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
+
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            {filteredAppointments.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                Nenhum agendamento encontrado para os filtros aplicados.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[700px] text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      <th className="px-4 py-3">Data e horário</th>
+                      <th className="px-4 py-3">Paciente</th>
+                      <th className="px-4 py-3">Profissional</th>
+                      <th className="px-4 py-3">Serviço</th>
+                      <th className="px-4 py-3">Situação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredAppointments.map((appt) => {
+                      const start = getZonedParts(appt.starts_at, timeZone);
+                      const end = getZonedParts(appt.ends_at, timeZone);
+                      const patient = workspace.patients.find(
+                        (p) => p.id === appt.patient_id
+                      );
+                      const prof = workspace.professionals.find(
+                        (p) => p.id === appt.professional_id
+                      );
+                      const service = workspace.services.find(
+                        (s) => s.id === appt.service_id
+                      );
+                      const meta = APPOINTMENT_STATUS_META[appt.status];
+
+                      return (
+                        <tr
+                          key={appt.id}
+                          onClick={() =>
+                            setAppointmentModalState({
+                              open: true,
+                              appointment: appt,
+                            })
+                          }
+                          className="cursor-pointer transition hover:bg-slate-50"
+                        >
+                          <td className="px-4 py-3 font-mono text-xs text-slate-800 tabular-nums">
+                            {start.dateStr.split('-').reverse().join('/')} ·{' '}
+                            {start.timeStr}–{end.timeStr}
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-slate-900">
+                            {patient?.name ?? 'Paciente'}
+                            {appt.is_fit_in && (
+                              <span className="ml-2 text-xs font-medium text-amber-700">
+                                · Encaixe
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-slate-700">
+                            {prof?.name ?? '—'}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600">
+                            {service?.name ?? 'Atendimento padrão'}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium ${meta.bgClass} ${meta.borderClass} ${meta.textClass}`}
+                            >
+                              <StatusIcon status={appt.status} />
+                              {meta.label}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1883,6 +2232,145 @@ export default function AgendaWorkspace() {
           }
           onSaved={loadWorkspace}
         />
+      )}
+
+      {showTaskModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="agenda-new-task-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2
+                id="agenda-new-task-title"
+                className="text-base font-bold text-slate-900"
+              >
+                Nova tarefa com data na Agenda
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowTaskModal(false)}
+                className="cursor-pointer text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateAgendaTask} className="mt-4 space-y-4">
+              <div>
+                <label
+                  htmlFor="agenda-task-title"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Descrição da tarefa
+                </label>
+                <input
+                  id="agenda-task-title"
+                  type="text"
+                  required
+                  maxLength={200}
+                  value={taskTitle}
+                  onChange={(e) => setTaskTitle(e.target.value)}
+                  placeholder="Ex.: Entregar relatório ao paciente"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="agenda-task-prof"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Profissional responsável
+                </label>
+                {workspace.role === 'professional' && !workspace.isAdmin ? (
+                  <div className="mt-1 flex h-10 items-center rounded-lg border border-slate-200 bg-slate-100 px-3 text-xs font-medium text-slate-700">
+                    {workspace.professionals[0]?.name ?? 'Seu perfil'}
+                  </div>
+                ) : (
+                  <select
+                    id="agenda-task-prof"
+                    value={taskProfId}
+                    onChange={(e) => setTaskProfId(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                  >
+                    <option value="">Equipe / Geral</option>
+                    {workspace.professionals.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="agenda-task-date"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Data
+                  </label>
+                  <input
+                    id="agenda-task-date"
+                    type="date"
+                    required
+                    value={taskDueDate}
+                    onChange={(e) => setTaskDueDate(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="agenda-task-time"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Horário (opcional)
+                  </label>
+                  <input
+                    id="agenda-task-time"
+                    type="time"
+                    value={taskDueTime}
+                    onChange={(e) => setTaskDueTime(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              {taskError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                >
+                  {taskError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTaskModal(false)}
+                  className="inline-flex h-10 cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingTask || !taskTitle.trim() || !taskDueDate}
+                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {savingTask && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  )}
+                  Salvar tarefa na Agenda
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

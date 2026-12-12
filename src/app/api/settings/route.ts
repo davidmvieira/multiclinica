@@ -10,6 +10,10 @@ import {
   verifySameOrigin,
 } from '@/lib/auth/session';
 import { sanitizeLogoDataUrl } from '@/lib/branding/logo';
+import {
+  DEFAULT_DASHBOARD_CONFIG,
+  sanitizeDashboardConfig,
+} from '@/lib/dashboard/config';
 import { getPlanBySlug, isValidPlanSlug } from '@/lib/plans';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import {
@@ -228,6 +232,8 @@ export async function GET(req: NextRequest) {
     }
 
     let logoMigrationPending = false;
+    let dashboardConfigMigrationPending = false;
+    let dashboardConfig = DEFAULT_DASHBOARD_CONFIG;
 
     const orgLogoCheck = await supabase
       .from('organizations')
@@ -237,6 +243,23 @@ export async function GET(req: NextRequest) {
 
     if (orgLogoCheck.error && isMissingColumnError(orgLogoCheck.error)) {
       logoMigrationPending = true;
+    }
+
+    const orgDashboardCfgRes = await supabase
+      .from('organizations')
+      .select('dashboard_config')
+      .eq('id', orgId)
+      .maybeSingle();
+
+    if (
+      orgDashboardCfgRes.error &&
+      isMissingColumnError(orgDashboardCfgRes.error)
+    ) {
+      dashboardConfigMigrationPending = true;
+    } else if (orgDashboardCfgRes.data?.dashboard_config) {
+      dashboardConfig = sanitizeDashboardConfig(
+        orgDashboardCfgRes.data.dashboard_config
+      );
     }
 
     const profsRes = await supabase
@@ -560,6 +583,8 @@ export async function GET(req: NextRequest) {
       settingsMigrationPending,
       serviceTypesMigrationPending,
       logoMigrationPending,
+      dashboardConfigMigrationPending,
+      dashboardConfig,
       members,
       units: unitsRows as unknown as SettingsUnit[],
       professionals,
@@ -682,9 +707,20 @@ export async function PATCH(req: NextRequest) {
     sanitizedLogo = check.value;
   }
 
+  const hasDashboardConfigField = Object.prototype.hasOwnProperty.call(
+    body,
+    'dashboardConfig'
+  );
+  const sanitizedDashboardConfig = hasDashboardConfigField
+    ? sanitizeDashboardConfig(body.dashboardConfig)
+    : undefined;
+
   const updatePayload: Record<string, unknown> = { name, timezone };
   if (sanitizedLogo !== undefined) {
     updatePayload.logo_url = sanitizedLogo;
+  }
+  if (sanitizedDashboardConfig !== undefined) {
+    updatePayload.dashboard_config = sanitizedDashboardConfig;
   }
 
   let { data: updated, error } = await supabase
@@ -693,6 +729,17 @@ export async function PATCH(req: NextRequest) {
     .eq('id', context.organization.id)
     .select('id, owner_user_id, name, timezone, logo_url')
     .single();
+
+  if (error && isMissingColumnError(error) && sanitizedDashboardConfig !== undefined) {
+    return NextResponse.json(
+      {
+        error:
+          'A coluna de configuração do painel ainda não foi criada no banco. Execute a Seção 13 do sql.md no Supabase.',
+        code: 'DASHBOARD_CONFIG_MIGRATION_PENDING',
+      },
+      { status: 409 }
+    );
+  }
 
   if (error && isMissingColumnError(error) && sanitizedLogo !== undefined) {
     return NextResponse.json(
@@ -729,7 +776,10 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const response = NextResponse.json({ organization: updated });
+  const response = NextResponse.json({
+    organization: updated,
+    ...(sanitizedDashboardConfig ? { dashboardConfig: sanitizedDashboardConfig } : {}),
+  });
   if (session.refreshed) {
     setSessionCookies(
       response,

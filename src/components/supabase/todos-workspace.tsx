@@ -2,22 +2,47 @@
 
 import {
   AlertCircle,
+  Bell,
+  Calendar,
+  CalendarClock,
   Check,
   CheckCircle2,
+  ClipboardCheck,
   Copy,
   Database,
+  DollarSign,
+  Filter,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Trash2,
+  Users,
+  X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from 'react';
 
 import ClinicSetupChecklist from '@/components/onboarding/clinic-setup-checklist';
+import { APPOINTMENT_STATUS_META, ROLE_LABELS } from '@/lib/agenda/constants';
+import {
+  BILLING_ORIGIN_META,
+  formatBrlFromCents,
+} from '@/lib/financeiro/server';
 import { formatPlanCapacity } from '@/lib/plans';
+import type {
+  DashboardPayload,
+  DashboardPeriodFilter,
+} from '@/types/dashboard';
 import type { AuthUser, TodoItem, UserSubscription } from '@/types/supabase';
 
 const TODOS_SQL_SNIPPET = `create table if not exists public.todos (
@@ -46,12 +71,52 @@ create policy "Users can delete their own todos"
   on public.todos for delete
   using (auth.uid() = user_id);`;
 
-type FilterState = 'all' | 'pending' | 'completed';
+type DashboardTab = 'overview' | 'appointments' | 'financial' | 'tasks';
+type TodoFilterState = 'all' | 'pending' | 'completed' | 'scheduled';
 type IntegrationIssue = 'none' | 'not_configured' | 'table_missing' | 'error';
+
+function formatYmdBr(ymd: string | null | undefined): string {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '';
+  const [y, m, d] = ymd.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function formatDateTimeBr(iso: string, timeZone = 'America/Sao_Paulo'): string {
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone,
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(iso));
+  } catch {
+    return iso.slice(0, 16).replace('T', ' ');
+  }
+}
+
+function formatTimeBr(iso: string, timeZone = 'America/Sao_Paulo'): string {
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(iso));
+  } catch {
+    return iso.slice(11, 16);
+  }
+}
+
+function addDaysToYmd(ymd: string, delta: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta, 12, 0, 0));
+  return dt.toISOString().slice(0, 10);
+}
 
 export default function TodosWorkspace() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
+  const [dashboardLoading, setDashboardLoading] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [subscription, setSubscription] = useState<UserSubscription | null>(
     null
@@ -59,15 +124,80 @@ export default function TodosWorkspace() {
   const [configured, setConfigured] = useState<boolean>(false);
   const [issue, setIssue] = useState<IntegrationIssue>('none');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
 
+  const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
+  const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
+
+  // Dashboard Filters
+  const [period, setPeriod] = useState<DashboardPeriodFilter>('month');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [unitId, setUnitId] = useState('');
+  const [professionalId, setProfessionalId] = useState('');
+  const [specialtyId, setSpecialtyId] = useState('');
+
+  // Todos state
   const [todos, setTodos] = useState<TodoItem[]>([]);
+  const [todosSchemaMigrationPending, setTodosSchemaMigrationPending] =
+    useState(false);
   const [newTitle, setNewTitle] = useState('');
+  const [newTaskProfId, setNewTaskProfId] = useState('');
+  const [newTaskDueDate, setNewTaskDueDate] = useState('');
+  const [newTaskDueTime, setNewTaskDueTime] = useState('');
+  const [newTaskShowOnAgenda, setNewTaskShowOnAgenda] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | number | null>(null);
 
-  const [filter, setFilter] = useState<FilterState>('all');
+  // Todo list inline editing
+  const [editingTodoId, setEditingTodoId] = useState<string | number | null>(
+    null
+  );
+  const [editTodoTitle, setEditTodoTitle] = useState('');
+  const [editTodoProfId, setEditTodoProfId] = useState('');
+  const [editTodoDueDate, setEditTodoDueDate] = useState('');
+  const [editTodoDueTime, setEditTodoDueTime] = useState('');
+  const [editTodoShowOnAgenda, setEditTodoShowOnAgenda] = useState(true);
+
+  const [todoFilter, setTodoFilter] = useState<TodoFilterState>('all');
+  const [todoProfFilter, setTodoProfFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedSql, setCopiedSql] = useState(false);
+  const [copiedSection13Sql, setCopiedSection13Sql] = useState(false);
+  const [copiedDigest, setCopiedDigest] = useState(false);
+
+  const buildDashboardQuery = useCallback(() => {
+    const params = new URLSearchParams();
+    params.set('period', period);
+    if (period === 'custom') {
+      if (dateFrom) params.set('dateFrom', dateFrom);
+      if (dateTo) params.set('dateTo', dateTo);
+    }
+    if (unitId) params.set('unitId', unitId);
+    if (professionalId) params.set('professionalId', professionalId);
+    if (specialtyId) params.set('specialtyId', specialtyId);
+    return params.toString();
+  }, [dateFrom, dateTo, period, professionalId, specialtyId, unitId]);
+
+  const fetchDashboardOnly = useCallback(async () => {
+    setDashboardLoading(true);
+    try {
+      const qs = buildDashboardQuery();
+      const res = await fetch(`/api/dashboard?${qs}`, { cache: 'no-store' });
+      if (res.status === 401) {
+        router.replace('/login');
+        return;
+      }
+      if (res.ok) {
+        const dashData = (await res.json()) as DashboardPayload;
+        setDashboard(dashData);
+      }
+    } catch {
+      // Keep previous state on transient network failure
+    } finally {
+      setDashboardLoading(false);
+    }
+  }, [buildDashboardQuery, router]);
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -85,6 +215,7 @@ export default function TodosWorkspace() {
       if (!sessionData.configured) {
         setIssue('not_configured');
         setTodos([]);
+        setDashboard(null);
         return;
       }
 
@@ -93,16 +224,31 @@ export default function TodosWorkspace() {
         return;
       }
 
-      const [todosRes, planRes] = await Promise.all([
+      const qs = buildDashboardQuery();
+      const [dashRes, todosRes, planRes] = await Promise.all([
+        fetch(`/api/dashboard?${qs}`, { cache: 'no-store' }),
         fetch('/api/supabase/todos', { cache: 'no-store' }),
         fetch('/api/account/plan', { cache: 'no-store' }),
       ]);
-      const todosData = await todosRes.json();
+
+      if (dashRes.ok) {
+        const dashData = (await dashRes.json()) as DashboardPayload;
+        setDashboard(dashData);
+        if (
+          dashData.role === 'professional' &&
+          !dashData.isOwner &&
+          dashData.currentProfessionalId
+        ) {
+          setNewTaskProfId(dashData.currentProfessionalId);
+        }
+      }
+
       if (planRes.ok) {
         const planData = await planRes.json();
         setSubscription(planData.subscription ?? null);
       }
 
+      const todosData = await todosRes.json();
       if (!todosRes.ok) {
         if (todosRes.status === 401) {
           router.replace('/login');
@@ -115,24 +261,91 @@ export default function TodosWorkspace() {
         }
         setIssue('error');
         setErrorMessage(
-          todosData.error ?? 'Não foi possível carregar os lembretes da equipe.'
+          todosData.error ?? 'Não foi possível carregar as tarefas da clínica.'
         );
         return;
       }
 
       setIssue('none');
       setTodos(Array.isArray(todosData.todos) ? todosData.todos : []);
+      setTodosSchemaMigrationPending(
+        Boolean(todosData.todosSchemaMigrationPending)
+      );
     } catch {
       setIssue('error');
       setErrorMessage('Falha de conexão com o servidor.');
     } finally {
       setLoading(false);
     }
-  }, [router]);
+  }, [buildDashboardQuery, router]);
 
   useEffect(() => {
     void loadWorkspace();
+    const handleOrgChanged = () => {
+      setUnitId('');
+      setProfessionalId('');
+      setSpecialtyId('');
+      void loadWorkspace();
+    };
+    window.addEventListener('iatris:org-changed', handleOrgChanged);
+    return () => {
+      window.removeEventListener('iatris:org-changed', handleOrgChanged);
+    };
   }, [loadWorkspace]);
+
+  // Refetch dashboard metrics when filters change after initial load
+  useEffect(() => {
+    if (!configured || loading) return;
+    void fetchDashboardOnly();
+  }, [
+    configured,
+    loading,
+    period,
+    dateFrom,
+    dateTo,
+    unitId,
+    professionalId,
+    specialtyId,
+    fetchDashboardOnly,
+  ]);
+
+  const visibility = dashboard?.visibility ?? {
+    show_appointments_metrics: true,
+    show_clinical_pendencies: false,
+    show_financial_summary: false,
+    show_revenue_by_professional: false,
+    show_tasks_section: true,
+    show_tasks_on_agenda: true,
+    show_daily_digest: true,
+  };
+
+  // Ensure activeTab remains permitted after role/clinic switch
+  useEffect(() => {
+    if (activeTab === 'appointments' && !visibility.show_appointments_metrics) {
+      setActiveTab('overview');
+    } else if (activeTab === 'financial' && !visibility.show_financial_summary) {
+      setActiveTab('overview');
+    } else if (
+      activeTab === 'tasks' &&
+      !visibility.show_tasks_section &&
+      !visibility.show_clinical_pendencies
+    ) {
+      setActiveTab('overview');
+    }
+  }, [
+    activeTab,
+    visibility.show_appointments_metrics,
+    visibility.show_clinical_pendencies,
+    visibility.show_financial_summary,
+    visibility.show_tasks_section,
+  ]);
+
+  const isLockedToOwnProfessional =
+    dashboard?.role === 'professional' && !dashboard.isOwner;
+  const clinicTimezone =
+    dashboard?.organization?.timezone ?? 'America/Sao_Paulo';
+  const todayYmd =
+    dashboard?.todayDigest.dateYmd ?? new Date().toISOString().slice(0, 10);
 
   async function handleCreateTodo(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -141,12 +354,19 @@ export default function TodosWorkspace() {
 
     setSubmitting(true);
     setErrorMessage(null);
+    setNoticeMessage(null);
 
     try {
       const res = await fetch('/api/supabase/todos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title }),
+        body: JSON.stringify({
+          title,
+          professionalId: newTaskProfId || null,
+          dueDate: newTaskDueDate || null,
+          dueTime: newTaskDueTime || null,
+          showOnAgenda: newTaskShowOnAgenda,
+        }),
       });
       const data = await res.json();
 
@@ -157,8 +377,15 @@ export default function TodosWorkspace() {
 
       setTodos((prev) => [data.todo, ...prev]);
       setNewTitle('');
+      setNewTaskDueTime('');
+      setNoticeMessage(
+        newTaskDueDate && newTaskShowOnAgenda
+          ? 'Tarefa criada e exibida na Agenda.'
+          : 'Tarefa adicionada.'
+      );
+      void fetchDashboardOnly();
     } catch {
-      setErrorMessage('Falha de conexão ao salvar o lembrete.');
+      setErrorMessage('Falha de conexão ao salvar a tarefa.');
     } finally {
       setSubmitting(false);
     }
@@ -187,8 +414,54 @@ export default function TodosWorkspace() {
       setTodos((prev) =>
         prev.map((item) => (item.id === todo.id ? data.todo : item))
       );
+      void fetchDashboardOnly();
     } catch {
       setErrorMessage('Erro ao atualizar a tarefa.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function startEditTodo(todo: TodoItem) {
+    setEditingTodoId(todo.id);
+    setEditTodoTitle(todo.title);
+    setEditTodoProfId(todo.professional_id ?? '');
+    setEditTodoDueDate(todo.due_date ?? '');
+    setEditTodoDueTime(todo.due_time ?? '');
+    setEditTodoShowOnAgenda(todo.show_on_agenda !== false);
+  }
+
+  async function handleSaveEditTodo(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingTodoId || !editTodoTitle.trim()) return;
+    setBusyId(editingTodoId);
+    setErrorMessage(null);
+    try {
+      const res = await fetch('/api/supabase/todos', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingTodoId,
+          title: editTodoTitle.trim(),
+          professionalId: editTodoProfId || null,
+          dueDate: editTodoDueDate || null,
+          dueTime: editTodoDueTime || null,
+          showOnAgenda: editTodoShowOnAgenda,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMessage(data.error ?? 'Não foi possível atualizar a tarefa.');
+        return;
+      }
+      setTodos((prev) =>
+        prev.map((item) => (item.id === editingTodoId ? data.todo : item))
+      );
+      setEditingTodoId(null);
+      setNoticeMessage('Tarefa atualizada.');
+      void fetchDashboardOnly();
+    } catch {
+      setErrorMessage('Falha ao salvar alterações da tarefa.');
     } finally {
       setBusyId(null);
     }
@@ -211,6 +484,7 @@ export default function TodosWorkspace() {
       }
 
       setTodos((prev) => prev.filter((item) => item.id !== id));
+      void fetchDashboardOnly();
     } catch {
       setErrorMessage('Erro ao excluir a tarefa.');
     } finally {
@@ -222,66 +496,243 @@ export default function TodosWorkspace() {
     try {
       await navigator.clipboard.writeText(TODOS_SQL_SNIPPET);
       setCopiedSql(true);
-      setTimeout(() => setCopiedSql(false), 2000);
+      setTimeout(() => setCopiedSql(false), 2500);
     } catch {
       // Ignore clipboard failures in restricted environments
+    }
+  }
+
+  async function handleCopySection13Sql() {
+    try {
+      const res = await fetch('/api/settings/sql?section=13');
+      const data = await res.json();
+      if (!res.ok || !data.sql) {
+        setErrorMessage('Não foi possível obter a Seção 13 do sql.md.');
+        return;
+      }
+      await navigator.clipboard.writeText(data.sql);
+      setCopiedSection13Sql(true);
+      setTimeout(() => setCopiedSection13Sql(false), 3000);
+    } catch {
+      setErrorMessage('Não foi possível copiar o SQL automaticamente.');
+    }
+  }
+
+  async function handleCopyDailyDigest() {
+    if (!dashboard) return;
+    const digest = dashboard.todayDigest;
+    const clinicName = dashboard.organization?.name ?? 'Clínica';
+    const lines: string[] = [
+      `*Resumo do dia — ${clinicName} (${formatYmdBr(digest.dateYmd)})*`,
+      '',
+    ];
+
+    lines.push(
+      `📅 *Atendimentos de hoje (${digest.appointments.length}):*`
+    );
+    if (digest.appointments.length === 0) {
+      lines.push('• Nenhum atendimento previsto para hoje neste filtro.');
+    } else {
+      for (const appt of digest.appointments) {
+        const hhmm = formatTimeBr(appt.startsAt, clinicTimezone);
+        lines.push(
+          `• ${hhmm} — ${appt.patientName} (${appt.serviceName}) · ${appt.professionalName} [${APPOINTMENT_STATUS_META[appt.status].shortLabel}]`
+        );
+      }
+    }
+
+    lines.push('');
+    lines.push(`✅ *Tarefas de hoje (${digest.tasks.length}):*`);
+    if (digest.tasks.length === 0) {
+      lines.push('• Nenhuma tarefa agendada para hoje.');
+    } else {
+      for (const task of digest.tasks) {
+        const mark = task.isComplete ? '[Concluída]' : '[Pendente]';
+        const timePart = task.dueTime ? `${task.dueTime} — ` : '';
+        const profPart = task.professionalName
+          ? ` · ${task.professionalName}`
+          : '';
+        lines.push(`• ${mark} ${timePart}${task.title}${profPart}`);
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedDigest(true);
+      setTimeout(() => setCopiedDigest(false), 2500);
+    } catch {
+      setErrorMessage('Não foi possível copiar o resumo do dia.');
     }
   }
 
   const filteredTodos = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return todos.filter((todo) => {
-      if (filter === 'pending' && todo.is_complete) return false;
-      if (filter === 'completed' && !todo.is_complete) return false;
+      if (todoFilter === 'pending' && todo.is_complete) return false;
+      if (todoFilter === 'completed' && !todo.is_complete) return false;
+      if (
+        todoFilter === 'scheduled' &&
+        (!todo.due_date || todo.show_on_agenda === false)
+      ) {
+        return false;
+      }
+      if (
+        !isLockedToOwnProfessional &&
+        todoProfFilter !== 'all'
+      ) {
+        if (todoProfFilter === 'unassigned' && todo.professional_id !== null) {
+          return false;
+        }
+        if (
+          todoProfFilter !== 'unassigned' &&
+          todo.professional_id !== todoProfFilter
+        ) {
+          return false;
+        }
+      }
       if (query && !todo.title.toLowerCase().includes(query)) return false;
       return true;
     });
-  }, [todos, filter, searchQuery]);
+  }, [
+    isLockedToOwnProfessional,
+    searchQuery,
+    todoFilter,
+    todoProfFilter,
+    todos,
+  ]);
 
   const counts = useMemo(() => {
     const completed = todos.filter((t) => t.is_complete).length;
+    const scheduled = todos.filter(
+      (t) => Boolean(t.due_date) && t.show_on_agenda !== false && !t.is_complete
+    ).length;
     return {
       total: todos.length,
       pending: todos.length - completed,
       completed,
+      scheduled,
     };
   }, [todos]);
 
+  const showSection13Banner = Boolean(
+    dashboard &&
+      !dashboard.needsBootstrap &&
+      (dashboard.configMigrationPending ||
+        dashboard.todosMigrationPending ||
+        todosSchemaMigrationPending)
+  );
+
+  const metrics = dashboard?.overviewMetrics;
+
   return (
-    <div className="mx-auto max-w-5xl space-y-8">
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-sm font-medium text-emerald-700">
-            Painel Inicial · Rotina da Clínica
+            {dashboard?.organization?.name
+              ? `${dashboard.organization.name} · ${ROLE_LABELS[dashboard.role]}`
+              : 'Visão Geral da Clínica'}
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            Início e Lembretes da Equipe
+            {isLockedToOwnProfessional
+              ? `Painel do Profissional${
+                  dashboard?.currentProfessionalName
+                    ? ` — ${dashboard.currentProfessionalName}`
+                    : ''
+                }`
+              : 'Visão Geral e Indicadores'}
           </h1>
-          <p className="mt-1.5 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-slate-600">
             {user ? `Conectado como ${user.email} · ` : ''}
-            Acompanhe a implantação da clínica e organize os afazeres diários da equipe.
+            {isLockedToOwnProfessional
+              ? 'Seus atendimentos, pendências clínicas, faturamento próprio e tarefas na agenda.'
+              : 'Acompanhe movimentação, atendimentos, arrecadação e tarefas da equipe conforme seu perfil.'}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadWorkspace()}
-          disabled={loading}
-          className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
-        >
-          <RefreshCw
-            className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          Sincronizar
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {dashboard?.isAdmin && (
+            <Link
+              href="/configuracoes?tab=dashboard"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+            >
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              Configurar módulos
+            </Link>
+          )}
+          <Link
+            href="/agenda"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+          >
+            <Calendar className="h-4 w-4" aria-hidden="true" />
+            Abrir Agenda
+          </Link>
+          <button
+            type="button"
+            onClick={() => void loadWorkspace()}
+            disabled={loading || dashboardLoading}
+            className="inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${
+                loading || dashboardLoading ? 'animate-spin' : ''
+              }`}
+              aria-hidden="true"
+            />
+            Atualizar
+          </button>
+        </div>
       </div>
 
-      {configured && <ClinicSetupChecklist />}
+      {/* Onboarding Checklist for Admins */}
+      {configured && (!dashboard || dashboard.isAdmin) && <ClinicSetupChecklist />}
 
-      {!loading && subscription && (
-        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2 text-sm">
+      {/* Always-visible SQL instructions when Section 13 is pending */}
+      {showSection13Banner && (
+        <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/90 px-5 py-4 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5">
+            <Database
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+              aria-hidden="true"
+            />
+            <div className="text-xs leading-relaxed">
+              <strong className="font-semibold">
+                Migração pendente no Supabase (Seção 13 do sql.md):
+              </strong>{' '}
+              Execute a Seção 13 no SQL Editor para habilitar a personalização de
+              módulos por perfil (
+              <code className="rounded bg-amber-100 px-1">dashboard_config</code>
+              ) e o vínculo de tarefas por profissional com data/hora na Agenda.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleCopySection13Sql()}
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-50 whitespace-nowrap shrink-0"
+          >
+            {copiedSection13Sql ? (
+              <>
+                <Check
+                  className="h-3.5 w-3.5 text-emerald-600"
+                  aria-hidden="true"
+                />
+                Seção 13 copiada
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                Copiar SQL (Seção 13)
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Plan bar for admin */}
+      {!loading && subscription && dashboard?.isAdmin && (
+        <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
             <span className="font-semibold text-slate-900">
               Plano {subscription.plan.name}
             </span>
@@ -291,34 +742,62 @@ export default function TodosWorkspace() {
             <span className="text-slate-600 tabular-nums">
               {formatPlanCapacity(subscription.plan)}
             </span>
-            {subscription.migration_pending && (
-              <>
-                <span className="text-slate-300" aria-hidden="true">
-                  ·
-                </span>
-                <span className="text-xs font-medium text-amber-700">
-                  Atualização de recursos de plano disponível em Configurações
-                </span>
-              </>
-            )}
           </div>
           <Link
             href="/configuracoes?tab=clinic"
-            className="text-sm font-medium text-emerald-700 transition-colors hover:text-emerald-800 whitespace-nowrap"
+            className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 sm:text-sm whitespace-nowrap"
           >
             Gerenciar plano
           </Link>
         </div>
       )}
 
-      {loading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-6">
-          <div className="space-y-3">
-            <div className="h-5 w-48 animate-pulse rounded bg-slate-100" />
-            <div className="h-11 w-full animate-pulse rounded-lg bg-slate-100" />
-            <div className="h-11 w-full animate-pulse rounded-lg bg-slate-100" />
-            <div className="h-11 w-full animate-pulse rounded-lg bg-slate-100" />
+      {/* Global Feedback */}
+      {errorMessage && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+            <span>{errorMessage}</span>
           </div>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            className="text-xs font-semibold text-red-700 hover:underline whitespace-nowrap"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
+      {noticeMessage && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2
+              className="h-4 w-4 shrink-0 text-emerald-700"
+              aria-hidden="true"
+            />
+            <span>{noticeMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNoticeMessage(null)}
+            className="text-xs font-semibold text-emerald-800 hover:underline whitespace-nowrap"
+          >
+            Ok
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="space-y-4">
+          <div className="h-24 animate-pulse rounded-xl border border-slate-200 bg-slate-50" />
+          <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-slate-50" />
         </div>
       ) : issue === 'not_configured' ? (
         <section className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
@@ -333,7 +812,9 @@ export default function TodosWorkspace() {
                   Ambiente de banco de dados ainda não conectado
                 </h2>
                 <p className="mt-1 text-sm leading-relaxed text-slate-600">
-                  Para liberar acesso da equipe, agenda, prontuários e financeiro, o administrador técnico precisa finalizar a conexão do ambiente.
+                  Para liberar acesso da equipe, agenda, prontuários e
+                  financeiro, o administrador técnico precisa finalizar a
+                  conexão do ambiente.
                 </p>
               </div>
 
@@ -348,24 +829,14 @@ export default function TodosWorkspace() {
                   </div>
                   <div className="flex items-center justify-between gap-4">
                     <span className="font-semibold text-slate-800">
-                      Script SQL da Seção 2 do sql.md (mural de lembretes)
+                      Script SQL da Seção 2 do sql.md (tabela de tarefas)
                     </span>
                     <button
                       type="button"
                       onClick={() => void handleCopySql()}
                       className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                     >
-                      {copiedSql ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                          SQL copiado
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                          Copiar SQL (Seção 2)
-                        </>
-                      )}
+                      {copiedSql ? 'SQL copiado' : 'Copiar SQL (Seção 2)'}
                     </button>
                   </div>
                   <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
@@ -373,265 +844,1488 @@ export default function TodosWorkspace() {
                   </pre>
                 </div>
               </div>
-
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <Link
-                  href="/login"
-                  className="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
-                >
-                  Ir para tela de login
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => void loadWorkspace()}
-                  className="inline-flex min-h-10 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
-                >
-                  Verificar novamente
-                </button>
-              </div>
             </div>
-          </div>
-        </section>
-      ) : issue === 'table_missing' ? (
-        <section className="rounded-xl border border-amber-200 bg-white p-6 sm:p-8">
-          <div className="space-y-4">
-            <div className="flex items-start gap-3">
-              <AlertCircle
-                className="mt-0.5 h-5 w-5 shrink-0 text-amber-600"
-                aria-hidden="true"
-              />
-              <div>
-                <h2 className="text-lg font-semibold text-slate-900">
-                  Módulo de lembretes aguardando ativação técnica
-                </h2>
-                <p className="mt-1 text-sm text-slate-600">
-                  Sua conta já está conectada e pronta para uso na Agenda, Pacientes e Financeiro. Caso queira habilitar o mural de lembretes acima, execute o script técnico abaixo.
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-800">
-                  Execute a Seção 2 do sql.md no Supabase SQL Editor
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void handleCopySql()}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                >
-                  {copiedSql ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                      SQL copiado
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                      Copiar SQL (Seção 2)
-                    </>
-                  )}
-                </button>
-              </div>
-              <pre className="mt-3 overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
-                {TODOS_SQL_SNIPPET}
-              </pre>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void loadWorkspace()}
-              className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
-            >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Verificar novamente
-            </button>
           </div>
         </section>
       ) : (
-        <section className="rounded-xl border border-slate-200 bg-white">
-          <div className="border-b border-slate-200 p-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Lembretes e afazeres da equipe
-                </h2>
-                <div className="mt-1 flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-                  <span>{counts.total} no total</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{counts.pending} pendentes</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{counts.completed} concluídas</span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="relative">
-                  <Search
-                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Buscar tarefa..."
-                    aria-label="Buscar tarefa"
-                    className="h-9 w-48 rounded-lg border border-slate-200 bg-white pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 focus:outline-none"
-                  />
-                </div>
-
-                <div
-                  role="tablist"
-                  aria-label="Filtrar tarefas"
-                  className="flex items-center gap-1 rounded-lg bg-slate-100 p-1"
-                >
-                  {(
-                    [
-                      ['all', 'Todas'],
-                      ['pending', 'Pendentes'],
-                      ['completed', 'Concluídas'],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      role="tab"
-                      aria-selected={filter === value}
-                      onClick={() => setFilter(value)}
-                      className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                        filter === value
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <form
-              onSubmit={handleCreateTodo}
-              className="mt-5 flex flex-col gap-3 sm:flex-row"
-            >
-              <input
-                type="text"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="Ex.: Confirmar retorno do paciente João Silva"
-                aria-label="Nova tarefa"
-                maxLength={200}
-                className="h-11 flex-1 rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={submitting || !newTitle.trim()}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0"
-              >
-                {submitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                )}
-                Adicionar tarefa
-              </button>
-            </form>
-
-            {errorMessage && (
-              <div
-                role="alert"
-                className="mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
-                <span>{errorMessage}</span>
+        <>
+          {/* Notice if professional user has no linked professionals row */}
+          {isLockedToOwnProfessional &&
+            dashboard &&
+            !dashboard.currentProfessionalId &&
+            !dashboard.needsBootstrap && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950">
+                Seu usuário possui perfil de <strong>Profissional</strong>, mas
+                ainda não está vinculado a um cadastro na aba{' '}
+                <strong>Configurações → Profissionais</strong>. Peça ao
+                administrador para vincular seu usuário ao seu perfil
+                profissional para visualizar seus atendimentos e faturamento.
               </div>
             )}
-          </div>
 
-          {filteredTodos.length === 0 ? (
-            <div className="px-6 py-12 text-center">
-              <CheckCircle2
-                className="mx-auto h-8 w-8 text-slate-300"
-                aria-hidden="true"
-              />
-              <p className="mt-3 text-sm font-medium text-slate-900">
-                {todos.length === 0
-                  ? 'Nenhum lembrete cadastrado ainda.'
-                  : 'Nenhum lembrete corresponde ao filtro atual.'}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {todos.length === 0
-                  ? 'Use o campo acima para registrar pendências da recepção ou equipe.'
-                  : 'Limpe a busca ou troque o filtro para visualizar outros registros.'}
-              </p>
-            </div>
-          ) : (
-            <ul className="divide-y divide-slate-200">
-              {filteredTodos.map((todo) => {
-                const isBusy = busyId === todo.id;
-                return (
-                  <li
-                    key={String(todo.id)}
-                    className="flex items-center justify-between gap-4 px-6 py-3.5 transition-colors hover:bg-slate-50/70"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-3.5">
+          {/* Clinic Dashboard Section */}
+          {dashboard && !dashboard.needsBootstrap && (
+            <section className="space-y-5">
+              {/* Filter Bar */}
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">
+                    {(
+                      [
+                        ['day', 'Hoje'],
+                        ['week', '7 dias'],
+                        ['month', 'Este mês'],
+                        ['all', 'Tudo'],
+                        ['custom', 'Personalizado'],
+                      ] as const
+                    ).map(([val, label]) => (
                       <button
+                        key={val}
                         type="button"
-                        onClick={() => void handleToggleTodo(todo)}
-                        disabled={isBusy}
-                        aria-label={
-                          todo.is_complete
-                            ? `Marcar "${todo.title}" como pendente`
-                            : `Marcar "${todo.title}" como concluída`
-                        }
-                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
-                          todo.is_complete
-                            ? 'border-emerald-600 bg-emerald-600 text-white'
-                            : 'border-slate-300 bg-white hover:border-emerald-600'
+                        onClick={() => setPeriod(val)}
+                        className={`h-8 cursor-pointer rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          period === val
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        {todo.is_complete && (
-                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
+                        {label}
                       </button>
+                    ))}
+                  </div>
 
-                      <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <Filter
+                      className="hidden h-4 w-4 text-slate-400 sm:block"
+                      aria-hidden="true"
+                    />
+                    {period === 'custom' && (
+                      <>
+                        <input
+                          type="date"
+                          aria-label="Data inicial"
+                          value={dateFrom}
+                          onChange={(e) => setDateFrom(e.target.value)}
+                          className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-emerald-600"
+                        />
+                        <span className="text-xs text-slate-400">até</span>
+                        <input
+                          type="date"
+                          aria-label="Data final"
+                          value={dateTo}
+                          onChange={(e) => setDateTo(e.target.value)}
+                          className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-emerald-600"
+                        />
+                      </>
+                    )}
+
+                    {dashboard.units.length > 0 && (
+                      <select
+                        aria-label="Filtrar por unidade"
+                        value={unitId}
+                        onChange={(e) => setUnitId(e.target.value)}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 outline-none focus:border-emerald-600"
+                      >
+                        <option value="">Todas as unidades</option>
+                        {dashboard.units.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {!isLockedToOwnProfessional &&
+                      dashboard.professionals.length > 0 && (
+                        <select
+                          aria-label="Filtrar por profissional"
+                          value={professionalId}
+                          onChange={(e) => setProfessionalId(e.target.value)}
+                          className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 outline-none focus:border-emerald-600"
+                        >
+                          <option value="">Todos os profissionais</option>
+                          {dashboard.professionals.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                    {dashboard.specialties.length > 0 && (
+                      <select
+                        aria-label="Filtrar por especialidade"
+                        value={specialtyId}
+                        onChange={(e) => setSpecialtyId(e.target.value)}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 outline-none focus:border-emerald-600"
+                      >
+                        <option value="">Todas as especialidades</option>
+                        {dashboard.specialties.map((sp) => (
+                          <option key={sp.id} value={sp.id}>
+                            {sp.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Dashboard Sub-Navigation Tabs */}
+              <div
+                role="tablist"
+                aria-label="Guias da Visão Geral"
+                className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'overview'}
+                  onClick={() => setActiveTab('overview')}
+                  className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap sm:text-sm ${
+                    activeTab === 'overview'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Resumo Geral
+                </button>
+
+                {visibility.show_appointments_metrics && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'appointments'}
+                    onClick={() => setActiveTab('appointments')}
+                    className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap sm:text-sm ${
+                      activeTab === 'appointments'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                    <span>Atendimentos</span>
+                    <span className="font-mono text-xs text-slate-400 tabular-nums">
+                      {metrics?.totalAppointments ?? 0}
+                    </span>
+                  </button>
+                )}
+
+                {visibility.show_financial_summary && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'financial'}
+                    onClick={() => setActiveTab('financial')}
+                    className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap sm:text-sm ${
+                      activeTab === 'financial'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <DollarSign className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {isLockedToOwnProfessional
+                        ? 'Meu Faturamento'
+                        : 'Arrecadação'}
+                    </span>
+                  </button>
+                )}
+
+                {(visibility.show_tasks_section ||
+                  visibility.show_clinical_pendencies) && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'tasks'}
+                    onClick={() => setActiveTab('tasks')}
+                    className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap sm:text-sm ${
+                      activeTab === 'tasks'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+                    <span>Tarefas & Pendências</span>
+                    <span className="font-mono text-xs text-slate-400 tabular-nums">
+                      {counts.pending +
+                        (visibility.show_clinical_pendencies
+                          ? metrics?.pendingEvolutionsCount ?? 0
+                          : 0)}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* TAB: RESUMO GERAL */}
+              {activeTab === 'overview' && (
+                <div className="space-y-6">
+                  {/* Role-aware KPI strip */}
+                  <section
+                    aria-label="Indicadores principais"
+                    className="grid divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-2 sm:divide-x lg:grid-cols-4 lg:divide-y-0"
+                  >
+                    {visibility.show_appointments_metrics && metrics && (
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          Atendimentos realizados
+                        </p>
+                        <p className="mt-1 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                          {metrics.completedAppointments}
+                          <span className="text-sm font-normal text-slate-500">
+                            {' '}
+                            / {metrics.totalAppointments}
+                          </span>
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                          {metrics.attendanceRatePct}% comparecimento ·{' '}
+                          {metrics.scheduledUpcomingAppointments} agendados
+                        </p>
+                      </div>
+                    )}
+
+                    {visibility.show_clinical_pendencies && metrics && (
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          Evoluções pendentes
+                        </p>
                         <p
-                          className={`truncate text-sm font-medium ${
-                            todo.is_complete
-                              ? 'text-slate-400 line-through'
+                          className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
+                            metrics.pendingEvolutionsCount > 0
+                              ? 'text-amber-700'
                               : 'text-slate-900'
                           }`}
                         >
-                          {todo.title}
+                          {metrics.pendingEvolutionsCount}
+                        </p>
+                        <Link
+                          href="/evolucoes"
+                          className="mt-1 inline-block text-xs font-semibold text-emerald-700 hover:underline"
+                        >
+                          Abrir módulo de evoluções
+                        </Link>
+                      </div>
+                    )}
+
+                    {visibility.show_financial_summary && metrics && (
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          {isLockedToOwnProfessional
+                            ? 'Meu faturamento recebido'
+                            : 'Arrecadação recebida'}
+                        </p>
+                        <p className="mt-1 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+                          {formatBrlFromCents(metrics.receivedRevenueCents)}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                          Previsto:{' '}
+                          {formatBrlFromCents(metrics.expectedRevenueCents)}
+                        </p>
+                      </div>
+                    )}
+
+                    {visibility.show_financial_summary && metrics ? (
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          Saldo em aberto
+                        </p>
+                        <p
+                          className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
+                            metrics.openBalanceCents > 0
+                              ? 'text-amber-700'
+                              : 'text-slate-900'
+                          }`}
+                        >
+                          {formatBrlFromCents(metrics.openBalanceCents)}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                          {metrics.pendingChargesCount}{' '}
+                          {metrics.pendingChargesCount === 1
+                            ? 'cobrança pendente'
+                            : 'cobranças pendentes'}
+                        </p>
+                      </div>
+                    ) : (
+                      visibility.show_tasks_section && (
+                        <div className="px-5 py-4">
+                          <p className="text-xs font-medium text-slate-500">
+                            Tarefas pendentes
+                          </p>
+                          <p className="mt-1 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                            {counts.pending}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                            {counts.scheduled} com data na Agenda
+                          </p>
+                        </div>
+                      )
+                    )}
+                  </section>
+
+                  {/* Daily Digest Card (Alert Readiness) */}
+                  {visibility.show_daily_digest && (
+                    <section className="rounded-xl border border-slate-200 bg-white">
+                      <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <Bell
+                              className="h-4 w-4 text-emerald-700"
+                              aria-hidden="true"
+                            />
+                            <h2 className="text-sm font-bold text-slate-900">
+                              Resumo do dia — {formatYmdBr(dashboard.todayDigest.dateYmd)}
+                            </h2>
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            Prévia consolidada da agenda e tarefas de hoje por
+                            perfil (base estruturada para futuros alertas diários).
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyDailyDigest()}
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                        >
+                          {copiedDigest ? (
+                            <>
+                              <Check
+                                className="h-3.5 w-3.5 text-emerald-600"
+                                aria-hidden="true"
+                              />
+                              Resumo copiado
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              Copiar resumo do dia
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="grid divide-y divide-slate-200 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+                        <div className="p-5">
+                          <div className="mb-3 flex items-center justify-between">
+                            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                              Atendimentos de hoje (
+                              {dashboard.todayDigest.appointments.length})
+                            </h3>
+                            <Link
+                              href="/agenda"
+                              className="text-xs font-semibold text-emerald-700 hover:underline"
+                            >
+                              Ver Agenda
+                            </Link>
+                          </div>
+
+                          {dashboard.todayDigest.appointments.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              Nenhum atendimento marcado para hoje com os filtros
+                              atuais.
+                            </p>
+                          ) : (
+                            <ul className="divide-y divide-slate-100">
+                              {dashboard.todayDigest.appointments
+                                .slice(0, 8)
+                                .map((appt) => (
+                                  <li
+                                    key={appt.id}
+                                    className="flex items-center justify-between gap-3 py-2 text-xs"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="truncate font-semibold text-slate-900">
+                                        <span className="mr-2 font-mono text-slate-600 tabular-nums">
+                                          {formatTimeBr(
+                                            appt.startsAt,
+                                            clinicTimezone
+                                          )}
+                                        </span>
+                                        {appt.patientName}
+                                      </p>
+                                      <p className="truncate text-slate-500">
+                                        {appt.serviceName} ·{' '}
+                                        {appt.professionalName}
+                                      </p>
+                                    </div>
+                                    <span
+                                      className={`shrink-0 font-medium ${APPOINTMENT_STATUS_META[appt.status].textClass}`}
+                                    >
+                                      {
+                                        APPOINTMENT_STATUS_META[appt.status]
+                                          .shortLabel
+                                      }
+                                    </span>
+                                  </li>
+                                ))}
+                            </ul>
+                          )}
+                        </div>
+
+                        <div className="p-5">
+                          <div className="mb-3 flex items-center justify-between">
+                            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                              Tarefas agendadas para hoje (
+                              {dashboard.todayDigest.tasks.length})
+                            </h3>
+                            {visibility.show_tasks_section && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('tasks')}
+                                className="cursor-pointer text-xs font-semibold text-emerald-700 hover:underline"
+                              >
+                                Gerenciar tarefas
+                              </button>
+                            )}
+                          </div>
+
+                          {dashboard.todayDigest.tasks.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              Nenhuma tarefa datada para hoje. Adicione uma data
+                              em Tarefas para vê-la aqui e na Agenda.
+                            </p>
+                          ) : (
+                            <ul className="divide-y divide-slate-100">
+                              {dashboard.todayDigest.tasks.map((task) => (
+                                <li
+                                  key={String(task.id)}
+                                  className="flex items-center justify-between gap-3 py-2 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <p
+                                      className={`truncate font-medium ${
+                                        task.isComplete
+                                          ? 'text-slate-400 line-through'
+                                          : 'text-slate-900'
+                                      }`}
+                                    >
+                                      {task.dueTime ? (
+                                        <span className="mr-2 font-mono text-slate-600 tabular-nums">
+                                          {task.dueTime}
+                                        </span>
+                                      ) : null}
+                                      {task.title}
+                                    </p>
+                                    {task.professionalName && (
+                                      <p className="truncate text-[11px] text-slate-500">
+                                        {task.professionalName}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <span
+                                    className={`shrink-0 font-medium ${
+                                      task.isComplete
+                                        ? 'text-emerald-700'
+                                        : 'text-amber-700'
+                                    }`}
+                                  >
+                                    {task.isComplete ? 'Concluída' : 'Pendente'}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Per-professional Breakdown Preview (Admin / Financial / Unit Manager) */}
+                  {visibility.show_revenue_by_professional &&
+                    dashboard.professionalBreakdown.length > 0 && (
+                      <section className="rounded-xl border border-slate-200 bg-white">
+                        <div className="flex flex-col gap-2 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                          <div>
+                            <h2 className="text-sm font-bold text-slate-900">
+                              Desempenho e arrecadação por profissional
+                            </h2>
+                            <p className="text-xs text-slate-500">
+                              Clique em um profissional para filtrar todos os
+                              indicadores do painel.
+                            </p>
+                          </div>
+                          {professionalId && (
+                            <button
+                              type="button"
+                              onClick={() => setProfessionalId('')}
+                              className="cursor-pointer text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                            >
+                              Limpar filtro de profissional
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                            <thead>
+                              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
+                                <th className="px-4 py-3">Profissional</th>
+                                {visibility.show_appointments_metrics && (
+                                  <th className="px-4 py-3 text-right">
+                                    Atendimentos
+                                  </th>
+                                )}
+                                {visibility.show_clinical_pendencies && (
+                                  <th className="px-4 py-3 text-right">
+                                    Evoluções pend.
+                                  </th>
+                                )}
+                                {visibility.show_financial_summary && (
+                                  <>
+                                    <th className="px-4 py-3 text-right">
+                                      Recebido
+                                    </th>
+                                    <th className="px-4 py-3 text-right">
+                                      Em aberto
+                                    </th>
+                                  </>
+                                )}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {dashboard.professionalBreakdown.map((row) => (
+                                <tr
+                                  key={row.professionalId}
+                                  onClick={() =>
+                                    setProfessionalId(
+                                      professionalId === row.professionalId
+                                        ? ''
+                                        : row.professionalId
+                                    )
+                                  }
+                                  className={`cursor-pointer transition-colors hover:bg-slate-50 ${
+                                    professionalId === row.professionalId
+                                      ? 'bg-emerald-50/50'
+                                      : ''
+                                  }`}
+                                >
+                                  <td className="px-4 py-3 font-semibold text-slate-900">
+                                    <span
+                                      className="mr-2 inline-block h-2.5 w-2.5 rounded-full"
+                                      style={{
+                                        backgroundColor:
+                                          row.professionalColor || '#059669',
+                                      }}
+                                      aria-hidden="true"
+                                    />
+                                    {row.professionalName}
+                                  </td>
+                                  {visibility.show_appointments_metrics && (
+                                    <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700">
+                                      {row.completedAppointments} /{' '}
+                                      {row.totalAppointments}
+                                    </td>
+                                  )}
+                                  {visibility.show_clinical_pendencies && (
+                                    <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700">
+                                      {row.pendingEvolutionsCount}
+                                    </td>
+                                  )}
+                                  {visibility.show_financial_summary && (
+                                    <>
+                                      <td className="px-4 py-3 text-right font-mono font-semibold text-emerald-700 tabular-nums">
+                                        {formatBrlFromCents(row.receivedCents)}
+                                      </td>
+                                      <td className="px-4 py-3 text-right font-mono text-amber-700 tabular-nums">
+                                        {formatBrlFromCents(
+                                          row.openBalanceCents
+                                        )}
+                                      </td>
+                                    </>
+                                  )}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </section>
+                    )}
+                </div>
+              )}
+
+              {/* TAB: ATENDIMENTOS */}
+              {activeTab === 'appointments' &&
+                visibility.show_appointments_metrics &&
+                metrics && (
+                  <div className="space-y-5">
+                    <section className="grid divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          Total no período
+                        </p>
+                        <p className="mt-1 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                          {metrics.totalAppointments}
+                        </p>
+                      </div>
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          Realizados
+                        </p>
+                        <p className="mt-1 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+                          {metrics.completedAppointments}
+                        </p>
+                      </div>
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          Agendados / em fila
+                        </p>
+                        <p className="mt-1 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                          {metrics.scheduledUpcomingAppointments}
+                        </p>
+                      </div>
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          Cancelados e faltas
+                        </p>
+                        <p className="mt-1 font-mono text-2xl font-bold text-slate-700 tabular-nums">
+                          {metrics.canceledAppointments +
+                            metrics.noShowAppointments}
+                        </p>
+                      </div>
+                    </section>
+
+                    <section className="rounded-xl border border-slate-200 bg-white">
+                      <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+                        <h2 className="text-sm font-bold text-slate-900">
+                          Movimentação recente de atendimentos
+                        </h2>
+                        <Link
+                          href="/agenda"
+                          className="text-xs font-semibold text-emerald-700 hover:underline"
+                        >
+                          Gerenciar na Agenda
+                        </Link>
+                      </div>
+
+                      {dashboard.recentAppointments.length === 0 ? (
+                        <div className="p-8 text-center text-sm text-slate-500">
+                          Nenhum atendimento encontrado para o filtro selecionado.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                            <thead>
+                              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
+                                <th className="px-4 py-3">Data / Hora</th>
+                                <th className="px-4 py-3">Paciente</th>
+                                <th className="px-4 py-3">Serviço</th>
+                                <th className="px-4 py-3">Profissional</th>
+                                <th className="px-4 py-3">Unidade</th>
+                                <th className="px-4 py-3 text-right">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {dashboard.recentAppointments.map((appt) => (
+                                <tr
+                                  key={appt.id}
+                                  className="hover:bg-slate-50/70"
+                                >
+                                  <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                                    {formatDateTimeBr(
+                                      appt.startsAt,
+                                      clinicTimezone
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-3 font-semibold text-slate-900">
+                                    {appt.patientName}
+                                  </td>
+                                  <td className="px-4 py-3 text-slate-600">
+                                    {appt.serviceName}
+                                  </td>
+                                  <td className="px-4 py-3 text-slate-700">
+                                    {appt.professionalName}
+                                  </td>
+                                  <td className="px-4 py-3 text-slate-500">
+                                    {appt.unitName ?? '—'}
+                                  </td>
+                                  <td
+                                    className={`px-4 py-3 text-right text-xs font-semibold whitespace-nowrap ${APPOINTMENT_STATUS_META[appt.status].textClass}`}
+                                  >
+                                    {
+                                      APPOINTMENT_STATUS_META[appt.status]
+                                        .shortLabel
+                                    }
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </section>
+                  </div>
+                )}
+
+              {/* TAB: ARRECADAÇÃO */}
+              {activeTab === 'financial' &&
+                visibility.show_financial_summary &&
+                metrics && (
+                  <div className="space-y-5">
+                    <section className="grid divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          {isLockedToOwnProfessional
+                            ? 'Meu recebido'
+                            : 'Total recebido'}
+                        </p>
+                        <p className="mt-1 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+                          {formatBrlFromCents(metrics.receivedRevenueCents)}
+                        </p>
+                      </div>
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          Valor previsto
+                        </p>
+                        <p className="mt-1 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                          {formatBrlFromCents(metrics.expectedRevenueCents)}
+                        </p>
+                      </div>
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          Saldo em aberto
+                        </p>
+                        <p className="mt-1 font-mono text-2xl font-bold text-amber-700 tabular-nums">
+                          {formatBrlFromCents(metrics.openBalanceCents)}
+                        </p>
+                      </div>
+                      <div className="px-5 py-4">
+                        <p className="text-xs font-medium text-slate-500">
+                          Particular vs. Convênio
+                        </p>
+                        <p className="mt-1 font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {formatBrlFromCents(metrics.particularReceivedCents)}
+                        </p>
+                        <p className="mt-0.5 font-mono text-xs text-slate-500 tabular-nums">
+                          Conv.:{' '}
+                          {formatBrlFromCents(metrics.insuranceReceivedCents)}
+                        </p>
+                      </div>
+                    </section>
+
+                    {visibility.show_revenue_by_professional &&
+                      dashboard.professionalBreakdown.length > 0 && (
+                        <section className="rounded-xl border border-slate-200 bg-white">
+                          <div className="border-b border-slate-200 px-5 py-4">
+                            <h2 className="text-sm font-bold text-slate-900">
+                              Arrecadação detalhada por profissional
+                            </h2>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                              <thead>
+                                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
+                                  <th className="px-4 py-3">Profissional</th>
+                                  <th className="px-4 py-3 text-right">
+                                    Previsto
+                                  </th>
+                                  <th className="px-4 py-3 text-right">
+                                    Recebido
+                                  </th>
+                                  <th className="px-4 py-3 text-right">
+                                    Em aberto
+                                  </th>
+                                  <th className="px-4 py-3 text-right">
+                                    Cobranças pend.
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {dashboard.professionalBreakdown.map((row) => (
+                                  <tr
+                                    key={row.professionalId}
+                                    className="hover:bg-slate-50/70"
+                                  >
+                                    <td className="px-4 py-3 font-semibold text-slate-900">
+                                      {row.professionalName}
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700">
+                                      {formatBrlFromCents(row.expectedCents)}
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-mono font-semibold text-emerald-700 tabular-nums">
+                                      {formatBrlFromCents(row.receivedCents)}
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-mono text-amber-700 tabular-nums">
+                                      {formatBrlFromCents(row.openBalanceCents)}
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
+                                      {row.pendingChargesCount}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </section>
+                      )}
+
+                    <section className="rounded-xl border border-slate-200 bg-white">
+                      <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+                        <h2 className="text-sm font-bold text-slate-900">
+                          Cobranças em aberto no período
+                        </h2>
+                        <Link
+                          href="/financeiro"
+                          className="text-xs font-semibold text-emerald-700 hover:underline"
+                        >
+                          Abrir Financeiro
+                        </Link>
+                      </div>
+
+                      {dashboard.pendingCharges.length === 0 ? (
+                        <div className="p-8 text-center text-sm text-slate-500">
+                          Nenhuma cobrança em aberto neste período.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                            <thead>
+                              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
+                                <th className="px-4 py-3">Data</th>
+                                <th className="px-4 py-3">Paciente</th>
+                                <th className="px-4 py-3">Descrição</th>
+                                <th className="px-4 py-3">Origem</th>
+                                <th className="px-4 py-3">Profissional</th>
+                                <th className="px-4 py-3 text-right">
+                                  Saldo em aberto
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {dashboard.pendingCharges.map((chg) => (
+                                <tr
+                                  key={chg.id}
+                                  className="hover:bg-slate-50/70"
+                                >
+                                  <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                                    {formatYmdBr(chg.serviceDate)}
+                                  </td>
+                                  <td className="px-4 py-3 font-semibold text-slate-900">
+                                    {chg.patientName}
+                                  </td>
+                                  <td className="px-4 py-3 text-slate-700">
+                                    {chg.description}
+                                  </td>
+                                  <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                                    {
+                                      BILLING_ORIGIN_META[chg.billingOrigin]
+                                        .shortLabel
+                                    }
+                                  </td>
+                                  <td className="px-4 py-3 text-slate-600">
+                                    {chg.professionalName ?? '—'}
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-mono font-semibold text-amber-700 tabular-nums whitespace-nowrap">
+                                    {formatBrlFromCents(chg.openBalanceCents)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </section>
+                  </div>
+                )}
+            </section>
+          )}
+
+          {/* TASKS & CLINICAL PENDENCIES SECTION */}
+          {(activeTab === 'tasks' ||
+            (!dashboard?.needsBootstrap &&
+              activeTab === 'overview' &&
+              visibility.show_tasks_section)) && (
+            <div className="space-y-6">
+              {/* Clinical evolutions pending (ONLY when activeTab === 'tasks' and permitted) */}
+              {activeTab === 'tasks' &&
+                visibility.show_clinical_pendencies &&
+                dashboard && (
+                  <section className="rounded-xl border border-slate-200 bg-white">
+                    <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900">
+                          Evoluções clínicas pendentes (
+                          {dashboard.pendingEvolutions.length})
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          Atendimentos marcados como realizados que ainda
+                          aguardam registro de evolução.
+                        </p>
+                      </div>
+                      <Link
+                        href="/evolucoes"
+                        className="text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                      >
+                        Registrar evoluções
+                      </Link>
+                    </div>
+
+                    {dashboard.pendingEvolutions.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        Nenhuma evolução clínica pendente no período.
+                      </div>
+                    ) : (
+                      <ul className="divide-y divide-slate-100">
+                        {dashboard.pendingEvolutions.map((ev) => (
+                          <li
+                            key={ev.id}
+                            className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs sm:text-sm"
+                          >
+                            <div>
+                              <p className="font-semibold text-slate-900">
+                                {ev.patientName}
+                              </p>
+                              <p className="text-xs text-slate-500">
+                                {ev.professionalName} ·{' '}
+                                <span className="font-mono tabular-nums">
+                                  {formatDateTimeBr(
+                                    ev.sessionStartsAt,
+                                    clinicTimezone
+                                  )}
+                                </span>
+                              </p>
+                            </div>
+                            <Link
+                              href={`/evolucoes?patientId=${encodeURIComponent(
+                                ev.patientId
+                              )}`}
+                              className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 whitespace-nowrap"
+                            >
+                              Evoluir agora
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                )}
+
+              {/* Professional-linked Dated Tasks */}
+              {issue === 'table_missing' ? (
+                <section className="rounded-xl border border-amber-200 bg-white p-6">
+                  <div className="space-y-4">
+                    <div className="flex items-start gap-3">
+                      <AlertCircle
+                        className="mt-0.5 h-5 w-5 shrink-0 text-amber-600"
+                        aria-hidden="true"
+                      />
+                      <div>
+                        <h2 className="text-base font-semibold text-slate-900">
+                          Módulo de tarefas aguardando ativação técnica
+                        </h2>
+                        <p className="mt-1 text-xs text-slate-600">
+                          Execute a Seção 2 e a Seção 13 do sql.md no Supabase
+                          SQL Editor para habilitar tarefas por profissional com
+                          data na Agenda.
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-4 shrink-0">
-                      {todo.created_at && (
-                        <span className="hidden text-xs text-slate-400 tabular-nums sm:inline">
-                          {new Date(todo.created_at).toLocaleDateString('pt-BR')}
-                        </span>
-                      )}
+                    <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => void handleDeleteTodo(todo.id)}
-                        disabled={isBusy}
-                        aria-label={`Excluir "${todo.title}"`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                        onClick={() => void handleCopySql()}
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                       >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        {copiedSql ? 'Seção 2 copiada' : 'Copiar SQL (Seção 2)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySection13Sql()}
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        {copiedSection13Sql
+                          ? 'Seção 13 copiada'
+                          : 'Copiar SQL (Seção 13)'}
                       </button>
                     </div>
-                  </li>
-                );
-              })}
-            </ul>
+                  </div>
+                </section>
+              ) : (
+                visibility.show_tasks_section && (
+                  <section className="rounded-xl border border-slate-200 bg-white">
+                    <div className="border-b border-slate-200 p-5">
+                      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                          <h2 className="text-base font-bold text-slate-900">
+                            Tarefas vinculadas ao profissional e Agenda
+                          </h2>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
+                            <span>{counts.total} no total</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{counts.pending} pendentes</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{counts.scheduled} pendentes na Agenda</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{counts.completed} concluídas</span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <div className="relative">
+                            <Search
+                              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                              aria-hidden="true"
+                            />
+                            <input
+                              type="search"
+                              value={searchQuery}
+                              onChange={(e) => setSearchQuery(e.target.value)}
+                              placeholder="Buscar tarefa..."
+                              aria-label="Buscar tarefa"
+                              className="h-9 w-44 rounded-lg border border-slate-200 bg-white pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
+                            />
+                          </div>
+
+                          {!isLockedToOwnProfessional &&
+                            dashboard &&
+                            dashboard.professionals.length > 0 && (
+                              <select
+                                aria-label="Filtrar tarefas por profissional"
+                                value={todoProfFilter}
+                                onChange={(e) =>
+                                  setTodoProfFilter(e.target.value)
+                                }
+                                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 outline-none focus:border-emerald-600"
+                              >
+                                <option value="all">Todos profissionais</option>
+                                <option value="unassigned">
+                                  Equipe / Geral
+                                </option>
+                                {dashboard.professionals.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+
+                          <div
+                            role="tablist"
+                            aria-label="Filtrar tarefas"
+                            className="flex items-center gap-1 rounded-lg bg-slate-100 p-1"
+                          >
+                            {(
+                              [
+                                ['all', 'Todas'],
+                                ['pending', 'Pendentes'],
+                                ['scheduled', 'Na Agenda'],
+                                ['completed', 'Concluídas'],
+                              ] as const
+                            ).map(([value, label]) => (
+                              <button
+                                key={value}
+                                type="button"
+                                role="tab"
+                                aria-selected={todoFilter === value}
+                                onClick={() => setTodoFilter(value)}
+                                className={`h-7 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                                  todoFilter === value
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Create task form with professional, date, time, and show_on_agenda */}
+                      <form
+                        onSubmit={handleCreateTodo}
+                        className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
+                      >
+                        <div className="grid gap-3 md:grid-cols-12">
+                          <div className="md:col-span-5">
+                            <label
+                              htmlFor="new-todo-title"
+                              className="block text-xs font-medium text-slate-700"
+                            >
+                              Descrição da tarefa
+                            </label>
+                            <input
+                              id="new-todo-title"
+                              type="text"
+                              value={newTitle}
+                              onChange={(e) => setNewTitle(e.target.value)}
+                              placeholder="Ex.: Revisar laudo ou confirmar retorno"
+                              maxLength={200}
+                              className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="md:col-span-3">
+                            <label
+                              htmlFor="new-todo-prof"
+                              className="block text-xs font-medium text-slate-700"
+                            >
+                              Profissional responsável
+                            </label>
+                            {isLockedToOwnProfessional ? (
+                              <div className="mt-1 flex h-10 items-center rounded-lg border border-slate-200 bg-slate-100 px-3 text-xs font-medium text-slate-700">
+                                {dashboard?.currentProfessionalName ??
+                                  'Seu perfil'}
+                              </div>
+                            ) : (
+                              <select
+                                id="new-todo-prof"
+                                value={newTaskProfId}
+                                onChange={(e) =>
+                                  setNewTaskProfId(e.target.value)
+                                }
+                                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                              >
+                                <option value="">Equipe / Geral</option>
+                                {(dashboard?.professionals ?? []).map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <div className="flex items-center justify-between">
+                              <label
+                                htmlFor="new-todo-date"
+                                className="block text-xs font-medium text-slate-700"
+                              >
+                                Data
+                              </label>
+                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                                <button
+                                  type="button"
+                                  onClick={() => setNewTaskDueDate(todayYmd)}
+                                  className="cursor-pointer hover:underline"
+                                >
+                                  Hoje
+                                </button>
+                                <span className="text-slate-300">·</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setNewTaskDueDate(addDaysToYmd(todayYmd, 1))
+                                  }
+                                  className="cursor-pointer hover:underline"
+                                >
+                                  Amanhã
+                                </button>
+                              </div>
+                            </div>
+                            <input
+                              id="new-todo-date"
+                              type="date"
+                              value={newTaskDueDate}
+                              onChange={(e) =>
+                                setNewTaskDueDate(e.target.value)
+                              }
+                              className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <label
+                              htmlFor="new-todo-time"
+                              className="block text-xs font-medium text-slate-700"
+                            >
+                              Horário (opcional)
+                            </label>
+                            <input
+                              id="new-todo-time"
+                              type="time"
+                              value={newTaskDueTime}
+                              onChange={(e) =>
+                                setNewTaskDueTime(e.target.value)
+                              }
+                              className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={newTaskShowOnAgenda}
+                              onChange={(e) =>
+                                setNewTaskShowOnAgenda(e.target.checked)
+                              }
+                              className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                            />
+                            <span>
+                              Apresentar na Agenda quando houver data definida
+                            </span>
+                          </label>
+
+                          <button
+                            type="submit"
+                            disabled={submitting || !newTitle.trim()}
+                            className="inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0 sm:text-sm"
+                          >
+                            {submitting ? (
+                              <Loader2
+                                className="h-4 w-4 animate-spin"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Plus className="h-4 w-4" aria-hidden="true" />
+                            )}
+                            Adicionar tarefa
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+
+                    {filteredTodos.length === 0 ? (
+                      <div className="px-6 py-12 text-center">
+                        <CheckCircle2
+                          className="mx-auto h-8 w-8 text-slate-300"
+                          aria-hidden="true"
+                        />
+                        <p className="mt-3 text-sm font-medium text-slate-900">
+                          {todos.length === 0
+                            ? 'Nenhuma tarefa cadastrada ainda.'
+                            : 'Nenhuma tarefa corresponde ao filtro atual.'}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Vincule uma tarefa a um profissional com data para
+                          exibi-la automaticamente na Agenda.
+                        </p>
+                      </div>
+                    ) : (
+                      <ul className="divide-y divide-slate-200">
+                        {filteredTodos.map((todo) => {
+                          const isBusy = busyId === todo.id;
+                          const isEditing = editingTodoId === todo.id;
+
+                          if (isEditing) {
+                            return (
+                              <li key={String(todo.id)} className="bg-slate-50 p-4">
+                                <form
+                                  onSubmit={handleSaveEditTodo}
+                                  className="grid gap-3 md:grid-cols-12 md:items-end"
+                                >
+                                  <div className="md:col-span-4">
+                                    <label className="block text-[11px] font-medium text-slate-600">
+                                      Título
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required
+                                      maxLength={200}
+                                      value={editTodoTitle}
+                                      onChange={(e) =>
+                                        setEditTodoTitle(e.target.value)
+                                      }
+                                      className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                    />
+                                  </div>
+
+                                  <div className="md:col-span-3">
+                                    <label className="block text-[11px] font-medium text-slate-600">
+                                      Profissional
+                                    </label>
+                                    {isLockedToOwnProfessional ? (
+                                      <div className="mt-1 flex h-9 items-center rounded-lg border border-slate-200 bg-slate-100 px-2.5 text-xs text-slate-700">
+                                        {dashboard?.currentProfessionalName ??
+                                          'Seu perfil'}
+                                      </div>
+                                    ) : (
+                                      <select
+                                        value={editTodoProfId}
+                                        onChange={(e) =>
+                                          setEditTodoProfId(e.target.value)
+                                        }
+                                        className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                      >
+                                        <option value="">Equipe / Geral</option>
+                                        {(dashboard?.professionals ?? []).map(
+                                          (p) => (
+                                            <option key={p.id} value={p.id}>
+                                              {p.name}
+                                            </option>
+                                          )
+                                        )}
+                                      </select>
+                                    )}
+                                  </div>
+
+                                  <div className="md:col-span-2">
+                                    <label className="block text-[11px] font-medium text-slate-600">
+                                      Data
+                                    </label>
+                                    <input
+                                      type="date"
+                                      value={editTodoDueDate}
+                                      onChange={(e) =>
+                                        setEditTodoDueDate(e.target.value)
+                                      }
+                                      className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                    />
+                                  </div>
+
+                                  <div className="md:col-span-1">
+                                    <label className="block text-[11px] font-medium text-slate-600">
+                                      Hora
+                                    </label>
+                                    <input
+                                      type="time"
+                                      value={editTodoDueTime}
+                                      onChange={(e) =>
+                                        setEditTodoDueTime(e.target.value)
+                                      }
+                                      className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                    />
+                                  </div>
+
+                                  <div className="flex items-center justify-end gap-2 md:col-span-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingTodoId(null)}
+                                      className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                    >
+                                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                    <button
+                                      type="submit"
+                                      disabled={isBusy}
+                                      className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap"
+                                    >
+                                      Salvar
+                                    </button>
+                                  </div>
+
+                                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700 md:col-span-12">
+                                    <input
+                                      type="checkbox"
+                                      checked={editTodoShowOnAgenda}
+                                      onChange={(e) =>
+                                        setEditTodoShowOnAgenda(
+                                          e.target.checked
+                                        )
+                                      }
+                                      className="h-4 w-4 rounded border-slate-300 text-emerald-600"
+                                    />
+                                    <span>Exibir na Agenda</span>
+                                  </label>
+                                </form>
+                              </li>
+                            );
+                          }
+
+                          return (
+                            <li
+                              key={String(todo.id)}
+                              className="flex flex-col gap-2 px-5 py-3.5 transition-colors hover:bg-slate-50/70 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="flex min-w-0 flex-1 items-start gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleTodo(todo)}
+                                  disabled={isBusy}
+                                  aria-label={
+                                    todo.is_complete
+                                      ? `Marcar "${todo.title}" como pendente`
+                                      : `Marcar "${todo.title}" como concluída`
+                                  }
+                                  className={`mt-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors ${
+                                    todo.is_complete
+                                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                                      : 'border-slate-300 bg-white hover:border-emerald-600'
+                                  }`}
+                                >
+                                  {todo.is_complete && (
+                                    <Check
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </button>
+
+                                <div className="min-w-0 flex-1">
+                                  <p
+                                    className={`text-sm font-medium ${
+                                      todo.is_complete
+                                        ? 'text-slate-400 line-through'
+                                        : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {todo.title}
+                                  </p>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                    <span>
+                                      <Users
+                                        className="mr-1 inline h-3 w-3 text-slate-400"
+                                        aria-hidden="true"
+                                      />
+                                      {todo.professional_name ??
+                                        'Equipe / Geral'}
+                                    </span>
+                                    {todo.due_date && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-mono text-slate-700 tabular-nums">
+                                          {formatYmdBr(todo.due_date)}
+                                          {todo.due_time
+                                            ? ` · ${todo.due_time}`
+                                            : ''}
+                                        </span>
+                                        {todo.show_on_agenda !== false && (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <Link
+                                              href="/agenda"
+                                              className="font-semibold text-emerald-700 hover:underline"
+                                            >
+                                              Na Agenda
+                                            </Link>
+                                          </>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-end gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditTodo(todo)}
+                                  disabled={isBusy}
+                                  aria-label={`Editar "${todo.title}"`}
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
+                                >
+                                  <Pencil
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteTodo(todo.id)}
+                                  disabled={isBusy}
+                                  aria-label={`Excluir "${todo.title}"`}
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                                >
+                                  <Trash2
+                                    className="h-4 w-4"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </section>
+                )
+              )}
+            </div>
           )}
-        </section>
+        </>
       )}
     </div>
   );

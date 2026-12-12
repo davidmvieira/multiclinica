@@ -28,6 +28,13 @@ export interface AuthUser {
 
 export interface TodoItem {
   id: string | number;
+  user_id?: string | null;
+  organization_id?: string | null;
+  professional_id?: string | null;
+  professional_name?: string | null;
+  due_date?: string | null;
+  due_time?: string | null;
+  show_on_agenda?: boolean;
   title: string;
   is_complete: boolean;
   created_at: string | null;

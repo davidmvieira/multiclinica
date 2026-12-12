@@ -1,3 +1,5 @@
+import type { TodoItem } from '@/types/supabase';
+
 export type AppointmentStatus =
   | 'pending'
   | 'awaiting_confirmation'
@@ -184,6 +186,8 @@ export interface AgendaWorkspacePayload {
   services: AgendaService[];
   appointments: AgendaAppointment[];
   auditLogs: AgendaAuditLog[];
+  agendaTasks?: TodoItem[];
+  tasksMigrationPending?: boolean;
   planLimits: {
     planSlug: string;
     planName: string;

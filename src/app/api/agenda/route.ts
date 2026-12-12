@@ -8,6 +8,11 @@ import {
   getAuthenticatedSession,
   setSessionCookies,
 } from '@/lib/auth/session';
+import {
+  DEFAULT_DASHBOARD_CONFIG,
+  resolveRoleDashboardVisibility,
+  sanitizeDashboardConfig,
+} from '@/lib/dashboard/config';
 import { getPlanBySlug, isValidPlanSlug } from '@/lib/plans';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
@@ -370,6 +375,9 @@ export async function GET(req: NextRequest) {
         );
         return {
           ...p,
+          id: pid,
+          name: String(p.name ?? ''),
+          user_id: (p.user_id as string | null) ?? null,
           unit_ids: unitIds,
           unit_durations: unitDurationsByProf.get(pid) ?? {},
           specialty_units: specUnitsByProf.get(pid) ?? {},
@@ -381,6 +389,88 @@ export async function GET(req: NextRequest) {
     const blocks = (blocksRes.data ?? []).filter(
       (b) => b.schedule_id === null || visibleScheduleIds.includes(b.schedule_id)
     );
+
+    let tasksMigrationPending = false;
+    let showTasksOnAgenda = true;
+    const isOwner = context.organization.owner_user_id === session.user.id;
+
+    const cfgRes = await supabase
+      .from('organizations')
+      .select('dashboard_config')
+      .eq('id', orgId)
+      .maybeSingle();
+
+    if (cfgRes.error && cfgRes.error.code === '42703') {
+      tasksMigrationPending = true;
+    } else if (cfgRes.data?.dashboard_config) {
+      const cfg = sanitizeDashboardConfig(cfgRes.data.dashboard_config);
+      showTasksOnAgenda = resolveRoleDashboardVisibility(
+        context.role,
+        isOwner,
+        cfg
+      ).show_tasks_on_agenda;
+    }
+
+    const profNameById = new Map(
+      professionals.map((p) => [p.id, p.name])
+    );
+
+    let agendaTasks: Array<Record<string, unknown>> = [];
+    if (showTasksOnAgenda) {
+      const todosRes = await supabase
+        .from('todos')
+        .select(
+          'id, user_id, organization_id, professional_id, due_date, due_time, show_on_agenda, title, is_complete, created_at'
+        )
+        .eq('organization_id', orgId)
+        .not('due_date', 'is', null)
+        .neq('show_on_agenda', false)
+        .order('due_date', { ascending: true })
+        .order('due_time', { ascending: true, nullsFirst: false });
+
+      if (todosRes.error) {
+        if (
+          todosRes.error.code === '42703' ||
+          todosRes.error.code === 'PGRST204' ||
+          todosRes.error.code === '42P01' ||
+          todosRes.error.code === 'PGRST205'
+        ) {
+          tasksMigrationPending = true;
+        }
+      } else {
+        const ownProfIds = new Set(
+          professionals
+            .filter((p) => p.user_id === session.user.id)
+            .map((p) => p.id)
+        );
+        agendaTasks = (todosRes.data ?? [])
+          .filter((t) => {
+            if (context.role === 'professional' && !context.isAdmin) {
+              return (
+                t.user_id === session.user.id ||
+                (t.professional_id && ownProfIds.has(String(t.professional_id)))
+              );
+            }
+            return true;
+          })
+          .map((t) => ({
+            id: t.id,
+            user_id: t.user_id ?? null,
+            organization_id: t.organization_id ?? null,
+            professional_id: t.professional_id ?? null,
+            professional_name: t.professional_id
+              ? profNameById.get(String(t.professional_id)) ?? null
+              : null,
+            due_date: t.due_date ?? null,
+            due_time:
+              typeof t.due_time === 'string' ? t.due_time.slice(0, 5) : null,
+            show_on_agenda: t.show_on_agenda !== false,
+            title: String(t.title ?? ''),
+            is_complete: Boolean(t.is_complete),
+            created_at: t.created_at ?? null,
+          }));
+      }
+    }
 
     const response = NextResponse.json({
       organization: context.organization,
@@ -399,6 +489,8 @@ export async function GET(req: NextRequest) {
       services: resolvedServicesRes.data ?? [],
       appointments: appointmentsRes.data ?? [],
       auditLogs: auditRes.data ?? [],
+      agendaTasks,
+      tasksMigrationPending,
       planLimits,
       needsBootstrap: false,
     });
