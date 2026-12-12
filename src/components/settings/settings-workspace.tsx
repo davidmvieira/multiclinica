@@ -86,6 +86,7 @@ export default function SettingsWorkspace() {
   const [clinicTimezone, setClinicTimezone] = useState('America/Sao_Paulo');
   const [clinicLogoUrl, setClinicLogoUrl] = useState<string | null>(null);
   const [savingClinic, setSavingClinic] = useState(false);
+  const [savingClinicLogo, setSavingClinicLogo] = useState(false);
 
   // Modals
   const [userModalOpen, setUserModalOpen] = useState(false);
@@ -674,6 +675,43 @@ export default function SettingsWorkspace() {
     }
   }
 
+  async function handleClinicLogoChange(nextLogoUrl: string | null) {
+    setClinicLogoUrl(nextLogoUrl);
+    if (!canManageAdmins || !payload?.organization) return;
+
+    setError(null);
+    setNotice(null);
+    setSavingClinicLogo(true);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: clinicName.trim() || payload.organization.name,
+          timezone: clinicTimezone,
+          logoUrl: nextLogoUrl,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(
+          data.error ?? 'Não foi possível salvar o logotipo da clínica.'
+        );
+        return;
+      }
+      window.dispatchEvent(new CustomEvent('iatris:org-changed'));
+      await loadSettings(
+        nextLogoUrl
+          ? 'Logotipo da clínica salvo e aplicado ao painel e às impressões oficiais.'
+          : 'Logotipo da clínica removido.'
+      );
+    } catch {
+      setError('Falha de conexão ao salvar o logotipo da clínica.');
+    } finally {
+      setSavingClinicLogo(false);
+    }
+  }
+
   async function handleSaveClinic(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -900,29 +938,27 @@ export default function SettingsWorkspace() {
         </section>
       )}
 
-      {/* Discreet system update notice when optional migrations are pending */}
+      {/* Visible SQL migration instructions when optional migrations are pending */}
       {isAdmin &&
         (payload?.settingsMigrationPending ||
           payload?.serviceTypesMigrationPending ||
           payload?.logoMigrationPending) && (
-          <details className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-950">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold">
-              <span className="flex items-center gap-2">
-                <Database
-                  className="h-4 w-4 shrink-0 text-amber-700"
-                  aria-hidden="true"
-                />
-                Atualização de recursos disponível para o banco da clínica
+          <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-5 py-4 text-sm text-amber-950">
+            <div className="flex items-center gap-2 font-semibold">
+              <Database
+                className="h-4 w-4 shrink-0 text-amber-700"
+                aria-hidden="true"
+              />
+              <span>
+                Instruções de SQL pendentes no Supabase (execute no SQL Editor)
               </span>
-              <span className="text-xs font-medium text-amber-800 underline">
-                Opções do administrador técnico
-              </span>
-            </summary>
+            </div>
 
             <div className="mt-3 space-y-2.5 border-t border-amber-200/80 pt-3 text-xs text-amber-900">
               {payload?.settingsMigrationPending && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
+                    <strong className="font-semibold">Seção 5 do sql.md:</strong>{' '}
                     Pré-cadastro sem senha, vínculo automático por e-mail e
                     campos de conselho profissional.
                   </span>
@@ -934,12 +970,12 @@ export default function SettingsWorkspace() {
                     {copiedSettingsSql ? (
                       <>
                         <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                        Script copiado
+                        Seção 5 copiada
                       </>
                     ) : (
                       <>
                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        Copiar script de equipe
+                        Copiar SQL (Seção 5)
                       </>
                     )}
                   </button>
@@ -949,6 +985,7 @@ export default function SettingsWorkspace() {
               {payload?.serviceTypesMigrationPending && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
+                    <strong className="font-semibold">Seção 11 do sql.md:</strong>{' '}
                     Durações por especialidade/unidade e valores por forma de
                     pagamento nos Tipos de Atendimento.
                   </span>
@@ -960,12 +997,12 @@ export default function SettingsWorkspace() {
                     {copiedSection11Sql ? (
                       <>
                         <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                        Script copiado
+                        Seção 11 copiada
                       </>
                     ) : (
                       <>
                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        Copiar script de serviços
+                        Copiar SQL (Seção 11)
                       </>
                     )}
                   </button>
@@ -975,8 +1012,9 @@ export default function SettingsWorkspace() {
               {payload?.logoMigrationPending && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    Armazenamento da logomarca da clínica e dos profissionais
-                    para painel e impressões oficiais.
+                    <strong className="font-semibold">Seção 12 do sql.md:</strong>{' '}
+                    Colunas <code className="rounded bg-amber-100 px-1">logo_url</code> e
+                    permissão RLS de atualização para administradores da clínica.
                   </span>
                   <button
                     type="button"
@@ -986,19 +1024,19 @@ export default function SettingsWorkspace() {
                     {copiedSection12Sql ? (
                       <>
                         <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                        Script copiado
+                        Seção 12 copiada
                       </>
                     ) : (
                       <>
                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        Copiar script de logotipo
+                        Copiar SQL (Seção 12)
                       </>
                     )}
                   </button>
                 </div>
               )}
             </div>
-          </details>
+          </div>
         )}
 
       {/* Feedback alerts */}
@@ -1360,6 +1398,26 @@ export default function SettingsWorkspace() {
         {/* TAB 2: PROFESSIONALS */}
         {tab === 'professionals' && isAdmin && (
           <section className="space-y-4">
+            {canManageAdmins && !payload?.organization?.logo_url && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+                <span>
+                  Você também pode configurar a{' '}
+                  <strong className="font-semibold text-slate-900">
+                    logomarca da clínica
+                  </strong>{' '}
+                  para exibição no menu e nos cabeçalhos de prontuários,
+                  avaliações e evoluções impressas.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTab('clinic')}
+                  className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                >
+                  Configurar logo da clínica
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative flex-1 sm:max-w-sm">
                 <Search
@@ -1473,20 +1531,30 @@ export default function SettingsWorkspace() {
                         >
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-2.5">
-                              {getSafeLogoSrc(prof.logo_url) ? (
-                                /* eslint-disable-next-line @next/next/no-img-element */
-                                <img
-                                  src={getSafeLogoSrc(prof.logo_url)!}
-                                  alt={`Logo de ${prof.name}`}
-                                  className="h-8 w-8 shrink-0 rounded-md border border-slate-200 bg-white object-contain p-0.5"
-                                />
-                              ) : (
-                                <span
-                                  className="h-3 w-3 shrink-0 rounded-sm border border-slate-200"
-                                  style={{ backgroundColor: prof.color }}
-                                  aria-hidden="true"
-                                />
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingProf(prof);
+                                  setProfModalOpen(true);
+                                }}
+                                title={`Editar foto e dados de ${prof.name}`}
+                                className="group relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white transition hover:border-emerald-500"
+                              >
+                                {getSafeLogoSrc(prof.logo_url) ? (
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img
+                                    src={getSafeLogoSrc(prof.logo_url)!}
+                                    alt={`Foto de ${prof.name}`}
+                                    className="h-full w-full object-contain p-0.5"
+                                  />
+                                ) : (
+                                  <span
+                                    className="h-3.5 w-3.5 rounded-sm border border-slate-200"
+                                    style={{ backgroundColor: prof.color }}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </button>
                               <div className="min-w-0">
                                 <div className="font-semibold text-slate-900">
                                   {prof.name}
@@ -2206,27 +2274,34 @@ export default function SettingsWorkspace() {
                   </p>
                 </div>
 
-                {canManageAdmins && (
+                {canManageAdmins ? (
                   <LogoUploader
                     value={clinicLogoUrl}
                     fallbackName={clinicName || payload.organization.name}
                     label="Logotipo da clínica ou consultório"
-                    helperText="Exibido no cabeçalho lateral do sistema e na exportação do Prontuário Oficial."
-                    onChange={setClinicLogoUrl}
+                    helperText="Salvo automaticamente ao enviar ou remover. Exibido no menu lateral e no cabeçalho de prontuários, avaliações e evoluções."
+                    saving={savingClinicLogo}
+                    onChange={handleClinicLogoChange}
                   />
+                ) : (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                    Apenas administradores da clínica podem alterar o logotipo, o
+                    nome e o fuso horário institucional.
+                  </div>
                 )}
 
                 {payload.logoMigrationPending && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
                     <span>
-                      Para salvar o logotipo no banco da clínica, aplique a atualização técnica de logomarca.
+                      <strong className="font-semibold">Seção 12 do sql.md pendente:</strong>{' '}
+                      Execute no Supabase SQL Editor para habilitar o armazenamento de logomarca da clínica e dos profissionais.
                     </span>
                     <button
                       type="button"
                       onClick={() => void handleCopySection12Sql()}
                       className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-amber-300 bg-white px-2.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 whitespace-nowrap"
                     >
-                      {copiedSection12Sql ? 'Script copiado' : 'Copiar script'}
+                      {copiedSection12Sql ? 'SQL da Seção 12 copiado' : 'Copiar SQL (Seção 12)'}
                     </button>
                   </div>
                 )}
@@ -2345,23 +2420,26 @@ export default function SettingsWorkspace() {
             <PlanSettingsPanel embedded />
 
             {isAdmin && (
-              <details className="rounded-xl border border-slate-200 bg-slate-50/70 px-5 py-3.5">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-slate-700">
-                  <span className="flex items-center gap-2">
-                    <Database
-                      className="h-4 w-4 shrink-0 text-emerald-700"
-                      aria-hidden="true"
-                    />
-                    Manutenção técnica do banco de dados (administrador)
-                  </span>
-                  <span className="text-slate-500 underline">
-                    Ver scripts opcionais
-                  </span>
-                </summary>
-                <div className="mt-3 flex flex-col gap-3 border-t border-slate-200 pt-3 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-xs text-slate-600">
-                    Scripts para multiclínica, múltiplas unidades, redefinição direta de senha e suporte a logomarca.
-                  </p>
+              <section className="rounded-xl border border-slate-200 bg-slate-50/80 px-5 py-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                      <Database
+                        className="h-4 w-4 shrink-0 text-emerald-700"
+                        aria-hidden="true"
+                      />
+                      Instruções de SQL para manutenção do banco (Supabase)
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      Caso ainda não tenha executado todas as migrações de{' '}
+                      <code className="rounded bg-slate-200/70 px-1 font-mono text-[11px]">
+                        sql.md
+                      </code>
+                      : <strong>Seção 6</strong> habilita multiclínica/redefinição
+                      direta e <strong>Seção 12</strong> habilita logomarcas e
+                      edição por administradores.
+                    </p>
+                  </div>
                   <div className="flex flex-wrap gap-2 shrink-0">
                     <button
                       type="button"
@@ -2371,12 +2449,12 @@ export default function SettingsWorkspace() {
                       {copiedSection6Sql ? (
                         <>
                           <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                          Multiclínica copiado
+                          Seção 6 copiada
                         </>
                       ) : (
                         <>
                           <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                          Script multiclínica
+                          Copiar SQL (Seção 6)
                         </>
                       )}
                     </button>
@@ -2388,18 +2466,18 @@ export default function SettingsWorkspace() {
                       {copiedSection12Sql ? (
                         <>
                           <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                          Logotipo copiado
+                          Seção 12 copiada
                         </>
                       ) : (
                         <>
                           <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                          Script logotipo
+                          Copiar SQL (Seção 12)
                         </>
                       )}
                     </button>
                   </div>
                 </div>
-              </details>
+              </section>
             )}
           </div>
         )}

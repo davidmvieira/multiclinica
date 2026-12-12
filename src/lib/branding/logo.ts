@@ -1,7 +1,7 @@
 const SAFE_DATA_IMAGE_REGEX =
   /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i;
 
-const MAX_LOGO_LENGTH = 350_000;
+const MAX_LOGO_LENGTH = 450_000;
 
 export function sanitizeLogoDataUrl(raw: unknown): {
   valid: boolean;

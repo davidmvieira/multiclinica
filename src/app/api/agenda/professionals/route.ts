@@ -21,6 +21,12 @@ const ALLOWED_PROF_ROLES: readonly MemberRole[] = [
   'unit_manager',
 ] as const;
 
+function isMissingColumnError(
+  err: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  return err?.code === '42703' || err?.code === 'PGRST204';
+}
+
 function parseUnitDurations(
   raw: unknown,
   allowedUnitIds: string[]
@@ -443,14 +449,43 @@ export async function POST(req: NextRequest) {
     .select('id, organization_id, unit_id, user_id, name, email, color, logo_url, is_active')
     .single();
 
-  if (profError && profError.code === '42703') {
-    const fallback = await supabase
+  if (profError && isMissingColumnError(profError)) {
+    const logoOnlyInsert = await supabase
       .from('professionals')
-      .insert(baseInsert)
-      .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+      .insert({
+        ...baseInsert,
+        ...(logoUrl ? { logo_url: logoUrl } : {}),
+      })
+      .select(
+        'id, organization_id, unit_id, user_id, name, email, color, logo_url, is_active'
+      )
       .single();
-    prof = fallback.data ? { ...fallback.data, logo_url: null } : null;
-    profError = fallback.error;
+
+    if (
+      logoOnlyInsert.error &&
+      isMissingColumnError(logoOnlyInsert.error)
+    ) {
+      if (logoUrl) {
+        return NextResponse.json(
+          {
+            error:
+              'A coluna de logotipo ainda não foi criada no banco de dados. Execute a Seção 12 do sql.md no Supabase.',
+            code: 'LOGO_MIGRATION_PENDING',
+          },
+          { status: 409 }
+        );
+      }
+      const fallback = await supabase
+        .from('professionals')
+        .insert(baseInsert)
+        .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+        .single();
+      prof = fallback.data ? { ...fallback.data, logo_url: null } : null;
+      profError = fallback.error;
+    } else {
+      prof = logoOnlyInsert.data;
+      profError = logoOnlyInsert.error;
+    }
   }
 
   if (profError || !prof) {
@@ -734,12 +769,29 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const { data: existing } = await supabase
+  let existingLogoUrl: string | null = null;
+  let { data: existing, error: existingErr } = await supabase
     .from('professionals')
-    .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+    .select(
+      'id, organization_id, unit_id, user_id, name, email, color, logo_url, is_active'
+    )
     .eq('organization_id', context.organization.id)
     .eq('id', id)
     .maybeSingle();
+
+  if (existingErr && isMissingColumnError(existingErr)) {
+    const fallbackExisting = await supabase
+      .from('professionals')
+      .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+      .eq('organization_id', context.organization.id)
+      .eq('id', id)
+      .maybeSingle();
+    existing = fallbackExisting.data
+      ? { ...fallbackExisting.data, logo_url: null }
+      : null;
+  } else if (existing) {
+    existingLogoUrl = (existing.logo_url as string | null) ?? null;
+  }
 
   if (!existing) {
     return NextResponse.json(
@@ -882,16 +934,51 @@ export async function PATCH(req: NextRequest) {
     .select('id, organization_id, unit_id, user_id, name, email, color, logo_url, is_active')
     .single();
 
-  if (error && error.code === '42703') {
-    const fallback = await supabase
+  if (error && isMissingColumnError(error)) {
+    const logoOnlyPayload: Record<string, unknown> = { ...baseUpdate };
+    if (hasLogoField) {
+      logoOnlyPayload.logo_url = extraUpdate.logo_url;
+    }
+
+    const logoOnlyUpdate = await supabase
       .from('professionals')
-      .update(baseUpdate)
+      .update(logoOnlyPayload)
       .eq('organization_id', context.organization.id)
       .eq('id', id)
-      .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+      .select(
+        'id, organization_id, unit_id, user_id, name, email, color, logo_url, is_active'
+      )
       .single();
-    updated = fallback.data ? { ...fallback.data, logo_url: null } : null;
-    error = fallback.error;
+
+    if (
+      logoOnlyUpdate.error &&
+      isMissingColumnError(logoOnlyUpdate.error)
+    ) {
+      if (hasLogoField && extraUpdate.logo_url !== null) {
+        return NextResponse.json(
+          {
+            error:
+              'A coluna de logotipo ainda não foi criada no banco de dados. Execute a Seção 12 do sql.md no Supabase.',
+            code: 'LOGO_MIGRATION_PENDING',
+          },
+          { status: 409 }
+        );
+      }
+      const fallback = await supabase
+        .from('professionals')
+        .update(baseUpdate)
+        .eq('organization_id', context.organization.id)
+        .eq('id', id)
+        .select('id, organization_id, unit_id, user_id, name, email, color, is_active')
+        .single();
+      updated = fallback.data
+        ? { ...fallback.data, logo_url: existingLogoUrl }
+        : null;
+      error = fallback.error;
+    } else {
+      updated = logoOnlyUpdate.data;
+      error = logoOnlyUpdate.error;
+    }
   }
 
   if (error || !updated) {

@@ -17,6 +17,7 @@ import {
   ROLE_LABELS,
   getColorTheme,
 } from '@/lib/agenda/constants';
+import { getSafeLogoSrc } from '@/lib/branding/logo';
 import type {
   AgendaAuditLog,
   AgendaAvailabilityRule,
@@ -325,10 +326,19 @@ export default function ScheduleManagementPanel({
                 }`}
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    className={`h-3.5 w-3.5 shrink-0 rounded-sm ${theme.accent}`}
-                    aria-hidden="true"
-                  />
+                  {getSafeLogoSrc(prof.logo_url) ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={getSafeLogoSrc(prof.logo_url)!}
+                      alt={`Foto de ${prof.name}`}
+                      className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 bg-white object-cover"
+                    />
+                  ) : (
+                    <span
+                      className={`h-3.5 w-3.5 shrink-0 rounded-sm ${theme.accent}`}
+                      aria-hidden="true"
+                    />
+                  )}
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-slate-900">
                       {prof.name}

@@ -3,6 +3,7 @@
 import { Eye, EyeOff, UserPlus, X } from 'lucide-react';
 import { useState } from 'react';
 
+import LogoUploader from '@/components/ui/logo-uploader';
 import { PROFESSIONAL_COLORS } from '@/lib/agenda/constants';
 import type {
   AgendaProfessional,
@@ -78,6 +79,9 @@ export default function ProfessionalModal({
   const [showPassword, setShowPassword] = useState(false);
   const [color, setColor] = useState(
     professional?.color ?? PROFESSIONAL_COLORS[0].hex
+  );
+  const [logoUrl, setLogoUrl] = useState<string | null>(
+    professional?.logo_url ?? null
   );
   const [specialtyIds, setSpecialtyIds] =
     useState<string[]>(initialSpecialtyIds);
@@ -245,6 +249,7 @@ export default function ProfessionalModal({
           unitIds: finalUnitIds,
           unitDurations: derivedUnitDurations,
           color,
+          logoUrl,
           specialtyIds,
           specialtyUnits: cleanedSpecialtyUnits,
           specialtyUnitDurations: cleanedSpecialtyUnitDurations,
@@ -326,6 +331,14 @@ export default function ProfessionalModal({
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-600"
             />
           </div>
+
+          <LogoUploader
+            value={logoUrl}
+            fallbackName={name || 'Profissional'}
+            label="Foto ou logotipo do profissional"
+            helperText="Opcional. Exibida na listagem da equipe e cabeçalho da agenda."
+            onChange={setLogoUrl}
+          />
 
           {!isEditing && (
             <div className="grid gap-4 sm:grid-cols-2">

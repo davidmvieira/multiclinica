@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardCopy,
   FileCheck2,
+  FileCode2,
   FileText,
   Lock,
   Printer,
@@ -17,8 +18,16 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
+import {
+  OfficialDocumentFooter,
+  OfficialDocumentHeader,
+} from '@/components/clinical/official-document-header';
 import OfficialDossierModal from '@/components/clinical/official-dossier-modal';
-
+import {
+  buildEvaluationHtml,
+  buildFileSlug,
+  triggerHtmlDownload,
+} from '@/lib/clinical/print-template';
 import {
   CBDF_CATALOG,
   EVALUATION_AUDIT_ACTION_LABELS,
@@ -36,6 +45,7 @@ import type {
 interface EvaluationFormRendererProps {
   mode: 'create' | 'view_edit';
   organizationName: string;
+  organizationLogoUrl?: string | null;
   patient: EvaluationPatientOption;
   templateId: string;
   templateName: string;
@@ -68,6 +78,7 @@ const MRC_SCALE = [
 export default function EvaluationFormRenderer({
   mode,
   organizationName,
+  organizationLogoUrl = null,
   patient,
   templateId,
   templateName,
@@ -279,22 +290,84 @@ export default function EvaluationFormRenderer({
     }
   }
 
+  async function handleExportOfficialHtml() {
+    if (!initialEvaluation || !isFinalized) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/evaluations/${initialEvaluation.id}/audit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'EXPORT_PDF' }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.auditEvents)) {
+        onAuditUpdated(data.auditEvents as EvaluationAuditEvent[]);
+      }
+    } catch {
+      // Non-blocking audit log retry fallback
+    }
+
+    const html = buildEvaluationHtml({
+      organizationName,
+      organizationLogoUrl,
+      patient,
+      templateName,
+      templateVersion,
+      evaluation: initialEvaluation,
+      answers,
+      functionalDiagnosis,
+      cbdfCode,
+      cbdfDescription,
+      sharedSummary,
+      procedureCode,
+      procedureDescription,
+      authorName: authorNameDisplay,
+      authorCouncilNumber,
+      viewerIsAuthor,
+    });
+    const stampDate = (
+      initialEvaluation.finalized_at_utc || new Date().toISOString()
+    ).slice(0, 10);
+    triggerHtmlDownload(
+      `avaliacao-${buildFileSlug(patient.name)}-${stampDate}.html`,
+      html
+    );
+    setNotice('Documento oficial HTML gerado com auditoria registrada.');
+  }
+
   const authorNameDisplay =
     initialEvaluation?.author_name ?? defaultAuthorName;
 
   return (
-    <div className="space-y-6">
-      {/* Top Toolbar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between print:border-slate-300">
-        <div className="space-y-1">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-600 transition-colors hover:text-slate-900 print:hidden"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            Voltar para lista de avaliações
-          </button>
+    <>
+      <div className={officialExportOpen ? 'space-y-6 print:hidden' : 'space-y-6'}>
+        {/* Standardized Institutional Print Header (with clinic logo) */}
+        <OfficialDocumentHeader
+          className="hidden print:block"
+          eyebrow="Ficha Oficial de Avaliação Fisioterapêutica & CBDF"
+          organizationName={organizationName}
+          organizationLogoUrl={organizationLogoUrl}
+          stampTitle={`${templateName} v${templateVersion.version_number}`}
+          stampDetails={[
+            initialEvaluation?.id
+              ? `ID: ${initialEvaluation.id.slice(0, 8).toUpperCase()}`
+              : 'Rascunho',
+            `Conclusão UTC: ${initialEvaluation?.finalized_at_utc ?? 'Em preenchimento'}`,
+          ]}
+        />
+
+        {/* Top Toolbar */}
+        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between print:border-slate-300">
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-600 transition-colors hover:text-slate-900 print:hidden"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Voltar para lista de avaliações
+            </button>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
               {templateName}
@@ -335,11 +408,19 @@ export default function EvaluationFormRenderer({
               </button>
               <button
                 type="button"
+                onClick={() => void handleExportOfficialHtml()}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+              >
+                <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Documento (.html)
+              </button>
+              <button
+                type="button"
                 onClick={() => void handleTrackedAction('EXPORT_PDF')}
                 className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap"
               >
                 <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                Exportar PDF
+                Imprimir / PDF
               </button>
               <button
                 type="button"
@@ -1009,6 +1090,9 @@ export default function EvaluationFormRenderer({
         </section>
       )}
 
+        <OfficialDocumentFooter className="hidden print:flex" />
+      </div>
+
       {officialExportOpen && (
         <OfficialDossierModal
           patientId={patient.id}
@@ -1016,6 +1100,6 @@ export default function EvaluationFormRenderer({
           onClose={() => setOfficialExportOpen(false)}
         />
       )}
-    </div>
+    </>
   );
 }

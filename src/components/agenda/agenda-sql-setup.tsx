@@ -134,33 +134,35 @@ export default function AgendaSqlSetup({
               </button>
             </div>
 
-            <details className="mt-5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
-              <summary className="cursor-pointer font-semibold text-slate-800">
-                Detalhes técnicos para administrador de sistema
-              </summary>
-              <p className="mt-2 leading-relaxed">
-                Aplique o script inicial da base de agendas (Seção 3) e clique em
-                verificar.
+            <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
+              <p className="font-semibold text-amber-950">
+                Instrução de SQL (Seção 3 do sql.md)
+              </p>
+              <p className="mt-1 leading-relaxed text-amber-900">
+                Execute o script da <strong>Seção 3 do sql.md</strong> no SQL
+                Editor do Supabase para criar as tabelas de clínica, unidades,
+                profissionais e agendas, e depois clique em{' '}
+                <strong>Verificar novamente</strong>.
               </p>
               <button
                 type="button"
                 onClick={handleCopySql}
                 disabled={copyState === 'copying'}
-                className="mt-3 inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
+                className="mt-3 inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 transition hover:bg-amber-50 disabled:opacity-60"
               >
                 {copyState === 'copied' ? (
                   <>
                     <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                    Script copiado
+                    SQL da Seção 3 copiado
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
-                    Copiar script inicial
+                    <Copy className="h-3.5 w-3.5 text-amber-800" aria-hidden="true" />
+                    Copiar SQL (Seção 3)
                   </>
                 )}
               </button>
-            </details>
+            </div>
           </div>
         </div>
       </section>

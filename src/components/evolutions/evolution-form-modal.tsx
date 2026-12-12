@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardCopy,
   FileCheck2,
+  FileCode2,
   FileText,
   Lock,
   Plus,
@@ -19,6 +20,16 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 
+import {
+  OfficialDocumentFooter,
+  OfficialDocumentHeader,
+} from '@/components/clinical/official-document-header';
+import {
+  buildEvolutionHtml,
+  buildFileSlug,
+  formatDocumentDateTime,
+  triggerHtmlDownload,
+} from '@/lib/clinical/print-template';
 import {
   ADHERENCE_LABELS,
   CLINICAL_EVOLUTION_AUDIT_LABELS,
@@ -34,6 +45,7 @@ import type {
 interface EvolutionFormModalProps {
   mode: 'create' | 'view_edit';
   organizationName: string;
+  organizationLogoUrl?: string | null;
   timeZone: string;
   pendency: EvolutionPendencyRecord | null;
   initialEvolution: ClinicalEvolutionRecord | null;
@@ -76,6 +88,7 @@ function formatDateTime(iso: string | null | undefined, tz: string) {
 export default function EvolutionFormModal({
   mode,
   organizationName,
+  organizationLogoUrl = null,
   timeZone,
   pendency,
   initialEvolution,
@@ -302,6 +315,57 @@ export default function EvolutionFormModal({
     }
   }
 
+  async function handleExportOfficialHtml() {
+    if (!initialEvolution || !isFinalized) return;
+    setError(null);
+    try {
+      const res = await fetch(`/api/evolutions/${initialEvolution.id}/audit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'EXPORT_PDF' }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.auditEvents)) {
+        onAuditUpdated(data.auditEvents as ClinicalEvolutionAuditEvent[]);
+      }
+    } catch {
+      // Non-blocking audit fallback
+    }
+
+    const html = buildEvolutionHtml({
+      organizationName,
+      organizationLogoUrl,
+      timeZone,
+      patientName,
+      patientCpf,
+      sessionStartsAt,
+      serviceName:
+        initialEvolution.service_name ?? pendency?.service_name ?? null,
+      evolution: initialEvolution,
+      rectifications,
+      sharedClinicalNote,
+      proceduresPerformed,
+      patientResponse,
+      evaBefore,
+      evaAfter,
+      adherenceLevel,
+      nextSessionPlan,
+      restrictedCategory,
+      restrictedClinicalRecord,
+      restrictedRecordHidden: initialEvolution.restrictedRecordHidden,
+      authorName: initialEvolution.author_name ?? defaultAuthorName,
+      authorCouncilNumber,
+    });
+    const stampDate = (
+      initialEvolution.finalized_at_utc || new Date().toISOString()
+    ).slice(0, 10);
+    triggerHtmlDownload(
+      `evolucao-${buildFileSlug(patientName)}-${stampDate}.html`,
+      html
+    );
+    setNotice('Documento oficial HTML gerado com auditoria registrada.');
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 print:static print:block print:bg-white print:p-0"
@@ -310,8 +374,8 @@ export default function EvolutionFormModal({
       aria-labelledby="evolution-modal-title"
     >
       <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white print:max-h-none print:overflow-visible print:rounded-none print:border-0">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
+        {/* Header (screen) */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4 print:hidden">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2
@@ -351,7 +415,40 @@ export default function EvolutionFormModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 space-y-5 overflow-y-auto p-6 print:overflow-visible">
+        <div className="flex-1 space-y-5 overflow-y-auto p-6 print:overflow-visible print:p-0">
+          {/* Standardized Institutional Print Header (with clinic logo) */}
+          <div className="hidden space-y-4 print:block">
+            <OfficialDocumentHeader
+              eyebrow="Registro Oficial de Evolução Clínica Diária"
+              organizationName={organizationName}
+              organizationLogoUrl={organizationLogoUrl}
+              stampTitle={
+                initialEvolution?.id
+                  ? `EVOLUÇÃO #${initialEvolution.id.slice(0, 8).toUpperCase()}`
+                  : 'Rascunho'
+              }
+              stampDetails={[
+                `UTC: ${initialEvolution?.finalized_at_utc ?? 'Em preenchimento'}`,
+                `IP: ${initialEvolution?.source_ip ?? '—'}`,
+              ]}
+            />
+            <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div>
+                <span className="text-slate-500">Paciente:</span>{' '}
+                <strong>{patientName}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500">CPF:</span>{' '}
+                <span className="font-mono">{patientCpf || 'Não informado'}</span>
+              </div>
+              <div>
+                <span className="text-slate-500">Atendimento:</span>{' '}
+                <span className="font-mono">
+                  {formatDocumentDateTime(sessionStartsAt, timeZone)}
+                </span>
+              </div>
+            </div>
+          </div>
           {/* Encounter & Financial Independence Banner */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700">
             <span className="inline-flex items-center gap-1.5">
@@ -808,6 +905,8 @@ export default function EvolutionFormModal({
               </div>
             </section>
           )}
+          {/* Standardized Institutional Print Footer */}
+          <OfficialDocumentFooter className="hidden print:flex" />
         </div>
 
         {/* Footer Action Bar */}
@@ -831,6 +930,14 @@ export default function EvolutionFormModal({
                 >
                   <Share2 className="h-3.5 w-3.5" />
                   Compartilhar resumo LGPD
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExportOfficialHtml()}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <FileCode2 className="h-3.5 w-3.5" />
+                  Documento (.html)
                 </button>
                 <button
                   type="button"

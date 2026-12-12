@@ -322,6 +322,7 @@ export default function EvaluationsWorkspace() {
         <EvaluationFormRenderer
           mode={activeSession.mode}
           organizationName={payload.organization.name}
+          organizationLogoUrl={payload.organization.logo_url ?? null}
           patient={activeSession.patient}
           templateId={activeSession.templateId}
           templateName={activeSession.templateName}
@@ -371,8 +372,15 @@ export default function EvaluationsWorkspace() {
     payload?.evaluations.filter((e) => e.status === 'draft').length ?? 0;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      {/* Page Header */}
+    <>
+      <div
+        className={
+          officialExportPatient
+            ? 'mx-auto max-w-6xl space-y-6 print:hidden'
+            : 'mx-auto max-w-6xl space-y-6'
+        }
+      >
+        {/* Page Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-sm font-medium text-emerald-700">
@@ -418,22 +426,21 @@ export default function EvaluationsWorkspace() {
         </div>
       </div>
 
-      {/* Technical activation notice */}
+      {/* Visible SQL instruction notice */}
       {payload?.migrationPending && (
-        <details className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold">
-            <span className="flex items-center gap-2">
-              <Database className="h-4 w-4 shrink-0 text-amber-700" />
-              Módulo de Avaliações aguardando ativação no banco de dados
-            </span>
-            <span className="text-xs font-medium text-amber-800 underline">
-              Opções técnicas
-            </span>
-          </summary>
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-amber-200/80 pt-2.5 text-xs text-amber-900">
-            <span>
-              Habilita modelos clínicos versionados, diagnóstico funcional (CBDF), imutabilidade após conclusão e auditoria.
-            </span>
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-sm text-amber-950">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 font-semibold">
+                <Database className="h-4 w-4 shrink-0 text-amber-700" />
+                Módulo de Avaliações aguardando SQL (Seção 8 do sql.md)
+              </div>
+              <p className="text-xs text-amber-900">
+                Execute a <strong>Seção 8 do sql.md</strong> no SQL Editor do
+                Supabase para habilitar modelos clínicos versionados,
+                diagnóstico funcional (CBDF), imutabilidade e auditoria.
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => void handleCopySection8Sql()}
@@ -444,10 +451,10 @@ export default function EvaluationsWorkspace() {
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              {copiedSql ? 'Script copiado' : 'Copiar script técnico'}
+              {copiedSql ? 'SQL da Seção 8 copiado' : 'Copiar SQL (Seção 8)'}
             </button>
           </div>
-        </details>
+        </div>
       )}
 
       {/* Alerts */}
@@ -1015,6 +1022,7 @@ export default function EvaluationsWorkspace() {
           }}
         />
       )}
+      </div>
 
       {officialExportPatient && (
         <OfficialDossierModal
@@ -1023,6 +1031,6 @@ export default function EvaluationsWorkspace() {
           onClose={() => setOfficialExportPatient(null)}
         />
       )}
-    </div>
+    </>
   );
 }

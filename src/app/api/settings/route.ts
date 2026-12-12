@@ -39,6 +39,12 @@ const VALID_TIMEZONES = new Set([
   'America/Noronha',
 ]);
 
+function isMissingColumnError(
+  err: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  return err?.code === '42703' || err?.code === 'PGRST204';
+}
+
 export async function GET(req: NextRequest) {
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
@@ -223,6 +229,16 @@ export async function GET(req: NextRequest) {
 
     let logoMigrationPending = false;
 
+    const orgLogoCheck = await supabase
+      .from('organizations')
+      .select('logo_url')
+      .eq('id', orgId)
+      .maybeSingle();
+
+    if (orgLogoCheck.error && isMissingColumnError(orgLogoCheck.error)) {
+      logoMigrationPending = true;
+    }
+
     const profsRes = await supabase
       .from('professionals')
       .select(
@@ -237,7 +253,7 @@ export async function GET(req: NextRequest) {
     >[];
     let profsError = profsRes.error;
 
-    if (profsError && profsError.code === '42703') {
+    if (profsError && isMissingColumnError(profsError)) {
       const fallbackWithExtra = await supabase
         .from('professionals')
         .select(
@@ -246,7 +262,10 @@ export async function GET(req: NextRequest) {
         .eq('organization_id', orgId)
         .order('created_at', { ascending: true });
 
-      if (fallbackWithExtra.error && fallbackWithExtra.error.code === '42703') {
+      if (
+        fallbackWithExtra.error &&
+        isMissingColumnError(fallbackWithExtra.error)
+      ) {
         settingsMigrationPending = true;
         logoMigrationPending = true;
         const fallbackBasic = await supabase
@@ -675,18 +694,18 @@ export async function PATCH(req: NextRequest) {
     .select('id, owner_user_id, name, timezone, logo_url')
     .single();
 
-  if (error && error.code === '42703' && sanitizedLogo !== undefined) {
+  if (error && isMissingColumnError(error) && sanitizedLogo !== undefined) {
     return NextResponse.json(
       {
         error:
-          'A coluna de logotipo ainda não foi criada no banco de dados. Aplique a atualização da Seção 12 em Configurações → Clínica e plano.',
+          'A coluna de logotipo ainda não foi criada no banco de dados. Execute a Seção 12 do sql.md no Supabase.',
         code: 'LOGO_MIGRATION_PENDING',
       },
       { status: 409 }
     );
   }
 
-  if (error && error.code === '42703') {
+  if (error && isMissingColumnError(error)) {
     const fallback = await supabase
       .from('organizations')
       .update({ name, timezone })
@@ -698,12 +717,15 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (error || !updated) {
+    const isPermissionError =
+      error?.code === '42501' || error?.code === 'PGRST116';
     return NextResponse.json(
       {
-        error:
-          'Não foi possível atualizar os dados da clínica. Verifique se você possui permissão de proprietário.',
+        error: isPermissionError
+          ? 'Permissão de atualização bloqueada no banco. Execute a Seção 12 do sql.md para liberar administradores da clínica.'
+          : 'Não foi possível atualizar os dados da clínica. Verifique se a Seção 12 do sql.md já foi executada.',
       },
-      { status: 502 }
+      { status: isPermissionError ? 403 : 502 }
     );
   }
 

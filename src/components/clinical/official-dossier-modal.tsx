@@ -6,13 +6,20 @@ import {
   FileJson,
   Lock,
   Printer,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
+import {
+  OfficialDocumentFooter,
+  OfficialDocumentHeader,
+} from '@/components/clinical/official-document-header';
 import { APPOINTMENT_STATUS_META } from '@/lib/agenda/constants';
-import { getSafeLogoSrc } from '@/lib/branding/logo';
+import {
+  buildFileSlug,
+  buildOfficialDossierHtml,
+  formatDocumentDateTime,
+} from '@/lib/clinical/print-template';
 import { ADHERENCE_LABELS } from '@/lib/evolutions/server';
 import { PATIENT_STATUS_META } from '@/lib/patients/constants';
 import type { AppointmentStatus } from '@/types/agenda';
@@ -22,32 +29,6 @@ interface OfficialDossierModalProps {
   patientId: string;
   patientName: string;
   onClose: () => void;
-}
-
-function escapeHtml(raw: unknown): string {
-  const str = raw === null || raw === undefined ? '' : String(raw);
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function formatLocalDateTime(iso: string | null | undefined, tz = 'America/Sao_Paulo') {
-  if (!iso) return '—';
-  try {
-    return new Intl.DateTimeFormat('pt-BR', {
-      timeZone: tz,
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
 }
 
 export default function OfficialDossierModal({
@@ -91,15 +72,6 @@ export default function OfficialDossierModal({
     void loadDossier();
   }, [loadDossier]);
 
-  function buildSlug(name: string) {
-    return name
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
-  }
-
   async function handleExportJson() {
     if (!dossier) return;
     await fetch(
@@ -119,7 +91,7 @@ export default function OfficialDossierModal({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `prontuario-oficial-lgpd-${buildSlug(dossier.patient.name)}-${dossier.issuedAtUtc.slice(0, 10)}.json`;
+    a.download = `prontuario-oficial-lgpd-${buildFileSlug(dossier.patient.name)}-${dossier.issuedAtUtc.slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -131,151 +103,17 @@ export default function OfficialDossierModal({
       { cache: 'no-store' }
     ).catch(() => null);
 
-    const tz = dossier.organization.timezone || 'America/Sao_Paulo';
-    const apptsHtml = includeAppointments
-      ? dossier.appointments
-          .map((a) => {
-            const st =
-              APPOINTMENT_STATUS_META[a.status as AppointmentStatus]?.label ??
-              a.status;
-            return `<tr>
-              <td>${escapeHtml(formatLocalDateTime(a.starts_at, tz))}</td>
-              <td>${escapeHtml(a.service_name || a.specialty_name || 'Atendimento Clínico')}</td>
-              <td>${escapeHtml(a.professional_name)}${a.professional_council ? ` (${escapeHtml(a.professional_council)})` : ''}</td>
-              <td>${escapeHtml(a.unit_name || 'Principal')}</td>
-              <td>${escapeHtml(st)}${a.has_finalized_evolution ? ' · Evolução assinada' : ''}</td>
-            </tr>`;
-          })
-          .join('')
-      : '';
-
-    const evalsHtml = includeEvaluations
-      ? dossier.evaluations
-          .map(({ evaluation, templateVersion }) => {
-            const sections = [...(templateVersion?.schema_json.sections ?? [])].sort(
-              (a, b) => a.order - b.order
-            );
-            const sectionsHtml = sections
-              .map((sec) => {
-                if (sec.is_restricted_to_author && !evaluation.viewerIsAuthor) {
-                  return `<p><strong>${escapeHtml(sec.title)}:</strong> <em>[Conteúdo sigiloso reservado ao autor — LGPD Art. 11]</em></p>`;
-                }
-                const fieldsHtml = sec.fields
-                  .map((f) => {
-                    const val = evaluation.answers?.[f.id];
-                    if (val === undefined || val === null || val === '') return '';
-                    const fmt = Array.isArray(val)
-                      ? val.join(', ')
-                      : typeof val === 'boolean'
-                        ? val
-                          ? 'Sim'
-                          : 'Não'
-                        : `${val}${f.unit ? ` ${f.unit}` : ''}`;
-                    return `<li><strong>${escapeHtml(f.label)}:</strong> ${escapeHtml(fmt)}</li>`;
-                  })
-                  .filter(Boolean)
-                  .join('');
-                return fieldsHtml
-                  ? `<div><strong>${escapeHtml(sec.title)}</strong><ul>${fieldsHtml}</ul></div>`
-                  : '';
-              })
-              .join('');
-
-            return `<div class="card">
-              <div class="card-head">
-                <strong>${escapeHtml(evaluation.template_name)} (v${escapeHtml(evaluation.template_version_number)})</strong>
-                <span>Concluída (UTC): ${escapeHtml(evaluation.finalized_at_utc)}</span>
-              </div>
-              <p><strong>Diagnóstico Fisioterapêutico:</strong> ${escapeHtml(evaluation.functional_diagnosis || '—')}</p>
-              <p><strong>CBDF:</strong> ${escapeHtml(evaluation.cbdf_code || '—')} — ${escapeHtml(evaluation.cbdf_description || '')}</p>
-              ${evaluation.shared_summary ? `<p><strong>Síntese Multiprofissional:</strong> ${escapeHtml(evaluation.shared_summary)}</p>` : ''}
-              ${sectionsHtml}
-              <p class="sig">Assinatura Clínica: ${escapeHtml(evaluation.author_name)} · Registro: ${escapeHtml(evaluation.author_council_number || 'Não informado')}</p>
-            </div>`;
-          })
-          .join('')
-      : '';
-
-    const evolsHtml = includeEvolutions
-      ? dossier.evolutions
-          .map((ev) => {
-            const rectsHtml = (ev.rectifications ?? [])
-              .map(
-                (r) => `<div class="rect">
-                  <strong>Nota de Retificação (${escapeHtml(r.created_at_utc)} UTC)</strong> — ${escapeHtml(r.author_name)} (${escapeHtml(r.author_council_number || '')})<br/>
-                  <em>Justificativa:</em> ${escapeHtml(r.justification)}<br/>
-                  ${escapeHtml(r.rectified_content)}
-                </div>`
-              )
-              .join('');
-            return `<div class="card">
-              <div class="card-head">
-                <strong>Atendimento: ${escapeHtml(formatLocalDateTime(ev.appointment_starts_at || ev.created_at, tz))}</strong>
-                <span>Conclusão (UTC): ${escapeHtml(ev.finalized_at_utc || ev.created_at)}</span>
-              </div>
-              <p><strong>Evolução Compartilhada (SharedClinicalNote):</strong><br/>${escapeHtml(ev.shared_clinical_note)}</p>
-              ${ev.procedures_performed ? `<p><strong>Condutas / Procedimentos:</strong> ${escapeHtml(ev.procedures_performed)}</p>` : ''}
-              ${ev.patient_response ? `<p><strong>Resposta do Paciente:</strong> ${escapeHtml(ev.patient_response)}</p>` : ''}
-              ${ev.eva_before !== null || ev.eva_after !== null ? `<p><strong>EVA:</strong> Pré ${escapeHtml(ev.eva_before ?? '—')}/10 · Pós ${escapeHtml(ev.eva_after ?? '—')}/10</p>` : ''}
-              ${ev.restricted_clinical_record ? `<p><strong>Registro Restrito (${escapeHtml(ev.restricted_category || 'Autor')}):</strong> ${escapeHtml(ev.restricted_clinical_record)}</p>` : ev.restrictedRecordHidden ? `<p><em>[Registro Restrito preservado ao autor — LGPD Art. 11]</em></p>` : ''}
-              ${rectsHtml}
-              <p class="sig">Autoria Inalterável: ${escapeHtml(ev.author_name)} · Registro: ${escapeHtml(ev.author_council_number || '—')} · IP: ${escapeHtml(ev.source_ip)}</p>
-            </div>`;
-          })
-          .join('')
-      : '';
-
-    const clinicLogoSrc = getSafeLogoSrc(dossier.organization.logo_url);
-    const profLogoSrc = getSafeLogoSrc(dossier.issuedBy.logoUrl);
-    const headerLogoSrc = clinicLogoSrc ?? profLogoSrc;
-
-    const html = `<!doctype html>
-<html lang="pt-BR">
-<head>
-<meta charset="utf-8"/>
-<title>Prontuário Clínico Oficial — ${escapeHtml(dossier.patient.name)}</title>
-<style>
-  @page { size: A4; margin: 14mm; }
-  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 32px; line-height: 1.5; font-size: 13px; }
-  .doc-header { display: flex; align-items: center; gap: 16px; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 14px; }
-  .doc-logo { max-height: 54px; max-width: 140px; object-fit: contain; }
-  h1 { font-size: 18px; margin: 0 0 4px; }
-  h2 { font-size: 14px; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin: 22px 0 10px; }
-  .meta { background: #f8fafc; border: 1px solid #cbd5e1; padding: 12px; border-radius: 6px; margin-bottom: 16px; }
-  .card { border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px; margin-bottom: 12px; page-break-inside: avoid; }
-  .card-head { display: flex; justify-content: space-between; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 8px; font-size: 12px; }
-  .rect { background: #fffbeb; border: 1px solid #fde68a; padding: 8px; border-radius: 4px; margin-top: 8px; font-size: 12px; }
-  .sig { font-family: ui-monospace, monospace; font-size: 11px; color: #475569; border-top: 1px solid #e2e8f0; padding-top: 6px; margin-top: 8px; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 12px; }
-  th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
-  th { background: #f1f5f9; }
-</style>
-</head>
-<body>
-  <div class="doc-header">
-    ${headerLogoSrc ? `<img class="doc-logo" src="${headerLogoSrc}" alt="Logo ${escapeHtml(dossier.organization.name)}"/>` : ''}
-    <div>
-      <h1>PRONTUÁRIO CLÍNICO OFICIAL — ${escapeHtml(dossier.organization.name)}</h1>
-      <p style="margin:0;font-size:12px;color:#475569;">Emissão normatizada (COFFITO Res. 414/2012 · CBDF Res. 555/2022 · LGPD Lei 13.709/2018)</p>
-    </div>
-  </div>
-  <div class="meta">
-    <strong>Paciente:</strong> ${escapeHtml(dossier.patient.name)}${dossier.patient.cpf ? ` · CPF: ${escapeHtml(dossier.patient.cpf)}` : ''}<br/>
-    <strong>Situação:</strong> ${escapeHtml(PATIENT_STATUS_META[dossier.patient.status]?.label ?? dossier.patient.status)} · <strong>Nascimento:</strong> ${escapeHtml(dossier.patient.birth_date || 'Não informado')}<br/>
-    <strong>Emitido por:</strong> ${escapeHtml(dossier.issuedBy.name)}${dossier.issuedBy.councilNumber ? ` (${escapeHtml(dossier.issuedBy.councilNumber)})` : ''} · <strong>Emissão (UTC):</strong> ${escapeHtml(dossier.issuedAtUtc)} · <strong>Código Verificador:</strong> ${escapeHtml(dossier.verificationCode)}
-  </div>
-  ${includeAppointments ? `<h2>I. Registro Cronológico de Atendimentos (Encounters)</h2>${apptsHtml ? `<table><thead><tr><th>Data/Hora</th><th>Serviço/Especialidade</th><th>Profissional</th><th>Unidade</th><th>Status</th></tr></thead><tbody>${apptsHtml}</tbody></table>` : '<p>Nenhum atendimento registrado.</p>'}` : ''}
-  ${includeEvaluations ? `<h2>II. Avaliações Clínicas Estruturadas e Diagnóstico CBDF</h2>${evalsHtml || '<p>Nenhuma avaliação concluída.</p>'}` : ''}
-  ${includeEvolutions ? `<h2>III. Evoluções Clínicas Diárias e Notas de Retificação</h2>${evolsHtml || '<p>Nenhuma evolução clínica concluída.</p>'}` : ''}
-  <p class="sig">${escapeHtml(dossier.lgpdNotice)} · IP de emissão: ${escapeHtml(dossier.issuedBy.sourceIp)}</p>
-</body>
-</html>`;
+    const html = buildOfficialDossierHtml(dossier, {
+      includeAppointments,
+      includeEvaluations,
+      includeEvolutions,
+    });
 
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `prontuario-oficial-${buildSlug(dossier.patient.name)}-${dossier.issuedAtUtc.slice(0, 10)}.html`;
+    a.download = `prontuario-oficial-${buildFileSlug(dossier.patient.name)}-${dossier.issuedAtUtc.slice(0, 10)}.html`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -395,44 +233,18 @@ export default function OfficialDossierModal({
           ) : dossier ? (
             <article className="mx-auto max-w-4xl space-y-6 text-slate-900">
               {/* Official Institutional Header */}
-              <header className="border-b-2 border-slate-900 pb-4">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex items-center gap-4">
-                    {(getSafeLogoSrc(dossier.organization.logo_url) ||
-                      getSafeLogoSrc(dossier.issuedBy.logoUrl)) && (
-                      <div className="flex h-14 max-w-[140px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white p-1.5 print:border-0">
-                        <img
-                          src={
-                            getSafeLogoSrc(dossier.organization.logo_url) ??
-                            getSafeLogoSrc(dossier.issuedBy.logoUrl) ??
-                            ''
-                          }
-                          alt={`Logotipo ${dossier.organization.name}`}
-                          className="max-h-full max-w-full object-contain"
-                        />
-                      </div>
-                    )}
-                    <div>
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
-                        Prontuário Clínico Oficial — Registro Normatizado
-                      </p>
-                      <h1 className="mt-0.5 text-xl font-bold text-slate-900">
-                        {dossier.organization.name}
-                      </h1>
-                      <p className="mt-1 text-xs text-slate-600">
-                        {dossier.normativeBasis.join(' · ')}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-right font-mono text-[11px] text-slate-700 tabular-nums">
-                    <p className="font-bold text-slate-900">
-                      COD: {dossier.verificationCode}
-                    </p>
-                    <p>Emissão UTC: {dossier.issuedAtUtc}</p>
-                    <p>IP: {dossier.issuedBy.sourceIp}</p>
-                  </div>
-                </div>
-              </header>
+              <OfficialDocumentHeader
+                eyebrow="Prontuário Clínico Oficial — Registro Normatizado"
+                organizationName={dossier.organization.name}
+                organizationLogoUrl={dossier.organization.logo_url}
+                fallbackLogoUrl={dossier.issuedBy.logoUrl}
+                normativeBasis={dossier.normativeBasis}
+                stampTitle={`COD: ${dossier.verificationCode}`}
+                stampDetails={[
+                  `Emissão UTC: ${dossier.issuedAtUtc}`,
+                  `IP: ${dossier.issuedBy.sourceIp}`,
+                ]}
+              />
 
               {/* Patient Identification Block */}
               <section className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs space-y-2">
@@ -519,7 +331,7 @@ export default function OfficialDossierModal({
                         {dossier.appointments.map((appt) => (
                           <tr key={appt.id} className="break-inside-avoid">
                             <td className="border border-slate-200 px-2.5 py-1.5 font-mono tabular-nums whitespace-nowrap">
-                              {formatLocalDateTime(
+                              {formatDocumentDateTime(
                                 appt.starts_at,
                                 dossier.organization.timezone
                               )}
@@ -697,7 +509,7 @@ export default function OfficialDossierModal({
                           <p className="font-bold text-slate-900">
                             Sessão de{' '}
                             <span className="font-mono tabular-nums">
-                              {formatLocalDateTime(
+                              {formatDocumentDateTime(
                                 ev.appointment_starts_at || ev.created_at,
                                 dossier.organization.timezone
                               )}
@@ -798,15 +610,7 @@ export default function OfficialDossierModal({
               )}
 
               {/* Official Normative Footer */}
-              <footer className="border-t border-slate-200 pt-4 text-[11px] text-slate-600 flex items-start gap-2">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                <div>
-                  <p className="font-semibold text-slate-800">
-                    Termo de Autenticidade, Imutabilidade e Conformidade LGPD
-                  </p>
-                  <p className="mt-0.5">{dossier.lgpdNotice}</p>
-                </div>
-              </footer>
+              <OfficialDocumentFooter notice={dossier.lgpdNotice} />
             </article>
           ) : null}
         </div>

@@ -339,18 +339,19 @@ export default function PlanSettingsPanel({
           </section>
 
           {(!configured || subscription?.migration_pending) && (
-            <details className="rounded-xl border border-amber-200 bg-white p-5">
-              <summary className="cursor-pointer text-sm font-semibold text-slate-900">
-                Configuração técnica de planos (administrador)
-              </summary>
-              <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-xs text-slate-600">
-                  Para persistir mudanças de plano diretamente no banco da clínica, aplique o script de assinatura.
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-5">
+              <p className="text-sm font-semibold text-amber-950">
+                Instrução de SQL para planos e assinaturas (Seção 1 do sql.md)
+              </p>
+              <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-amber-900">
+                  Para persistir mudanças de plano no Supabase, execute a{' '}
+                  <strong>Seção 1 do sql.md</strong> no SQL Editor.
                 </p>
                 <button
                   type="button"
                   onClick={() => void handleCopySql()}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-100 whitespace-nowrap shrink-0"
                 >
                   {copiedSql ? (
                     <>
@@ -358,17 +359,17 @@ export default function PlanSettingsPanel({
                         className="h-3.5 w-3.5 text-emerald-600"
                         aria-hidden="true"
                       />
-                      Script copiado
+                      SQL da Seção 1 copiado
                     </>
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                      Copiar script de planos
+                      Copiar SQL (Seção 1)
                     </>
                   )}
                 </button>
               </div>
-            </details>
+            </div>
           )}
         </>
       )}

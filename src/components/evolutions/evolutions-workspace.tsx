@@ -299,8 +299,15 @@ export default function EvolutionsWorkspace() {
     payload?.evolutions.filter((e) => e.status === 'draft').length ?? 0;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      {/* Header */}
+    <>
+      <div
+        className={
+          modalState || dossierTarget
+            ? 'mx-auto max-w-6xl space-y-6 print:hidden'
+            : 'mx-auto max-w-6xl space-y-6'
+        }
+      >
+        {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-sm font-medium text-emerald-700">
@@ -345,22 +352,21 @@ export default function EvolutionsWorkspace() {
         </div>
       </div>
 
-      {/* Technical activation notice */}
+      {/* Visible SQL instruction notice */}
       {payload?.migrationPending && (
-        <details className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold">
-            <span className="flex items-center gap-2">
-              <Database className="h-4 w-4 shrink-0 text-amber-700" />
-              Módulo de Evoluções aguardando ativação no banco de dados
-            </span>
-            <span className="text-xs font-medium text-amber-800 underline">
-              Opções técnicas
-            </span>
-          </summary>
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-amber-200/80 pt-2.5 text-xs text-amber-900">
-            <span>
-              Habilita a fila automática de pendências, evoluções compartimentalizadas, notas de retificação imutáveis e auditoria.
-            </span>
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-sm text-amber-950">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 font-semibold">
+                <Database className="h-4 w-4 shrink-0 text-amber-700" />
+                Módulo de Evoluções aguardando SQL (Seção 9 do sql.md)
+              </div>
+              <p className="text-xs text-amber-900">
+                Execute a <strong>Seção 9 do sql.md</strong> no SQL Editor do
+                Supabase para habilitar a fila automática de pendências,
+                evoluções compartimentalizadas, retificações e auditoria.
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => void handleCopySection9Sql()}
@@ -371,10 +377,10 @@ export default function EvolutionsWorkspace() {
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              {copiedSql ? 'Script copiado' : 'Copiar script técnico'}
+              {copiedSql ? 'SQL da Seção 9 copiado' : 'Copiar SQL (Seção 9)'}
             </button>
           </div>
-        </details>
+        </div>
       )}
 
       {error && (
@@ -993,12 +999,14 @@ export default function EvolutionsWorkspace() {
           </div>
         </div>
       )}
+      </div>
 
       {/* Evolution Modal */}
       {modalState && payload?.organization && (
         <EvolutionFormModal
           mode={modalState.mode}
           organizationName={payload.organization.name}
+          organizationLogoUrl={payload.organization.logo_url ?? null}
           timeZone={tz}
           pendency={modalState.pendency}
           initialEvolution={modalState.evolution}
@@ -1040,6 +1048,6 @@ export default function EvolutionsWorkspace() {
           }}
         />
       )}
-    </div>
+    </>
   );
 }

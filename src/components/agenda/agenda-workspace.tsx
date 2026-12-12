@@ -1839,6 +1839,7 @@ export default function AgendaWorkspace() {
       {appointmentModalState.open && (
         <AppointmentModal
           timeZone={timeZone}
+          viewerRole={workspace.role}
           appointment={appointmentModalState.appointment}
           initialScheduleId={appointmentModalState.initialScheduleId}
           initialDateStr={appointmentModalState.initialDateStr}

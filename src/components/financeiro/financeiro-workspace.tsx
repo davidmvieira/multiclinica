@@ -1012,12 +1012,13 @@ export default function FinanceiroWorkspace() {
               Verificar novamente
             </button>
           </div>
-          <details className="rounded-lg border border-amber-200 bg-white/80 px-3.5 py-2 text-xs text-amber-950">
-            <summary className="cursor-pointer font-semibold">
-              Opções técnicas para o administrador
-            </summary>
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <span>Copie e execute o script de criação das tabelas financeiras.</span>
+          <div className="rounded-lg border border-amber-200 bg-white/90 px-3.5 py-2.5 text-xs text-amber-950">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong className="font-semibold">Seção 10 do sql.md:</strong>{' '}
+                Copie e execute o script de criação das tabelas financeiras no
+                SQL Editor do Supabase.
+              </span>
               <button
                 type="button"
                 onClick={handleCopySection10Sql}
@@ -1026,17 +1027,17 @@ export default function FinanceiroWorkspace() {
                 {copiedSql ? (
                   <>
                     <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    Script copiado
+                    SQL da Seção 10 copiado
                   </>
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" />
-                    Copiar script financeiro
+                    Copiar SQL (Seção 10)
                   </>
                 )}
               </button>
             </div>
-          </details>
+          </div>
         </section>
       )}
 
@@ -1401,33 +1402,33 @@ export default function FinanceiroWorkspace() {
       {activeTab === 'catalog' && (
         <section className="space-y-6">
           {methodPricesMigrationPending && (
-            <details className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-              <summary className="cursor-pointer font-semibold">
-                Atualização de tabela de valores por modalidade disponível
-              </summary>
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <span>
-                  Para salvar preços diferenciados por forma de pagamento (Pix, Débito, Crédito), solicite ao administrador a execução do script de modalidades.
+                  <strong className="font-semibold">Seção 11 do sql.md:</strong>{' '}
+                  Para salvar preços diferenciados por forma de pagamento (Pix,
+                  Débito, Crédito), execute a <strong>Seção 11 do sql.md</strong>{' '}
+                  no SQL Editor do Supabase.
                 </span>
                 <button
                   type="button"
                   onClick={handleCopySection11Sql}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
                 >
                   {copiedSql11 ? (
                     <>
                       <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      Script copiado
+                      SQL da Seção 11 copiado
                     </>
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5" />
-                      Copiar script técnico
+                      Copiar SQL (Seção 11)
                     </>
                   )}
                 </button>
               </div>
-            </details>
+            </div>
           )}
 
           {!payload.canManageCatalog && (

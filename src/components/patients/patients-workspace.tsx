@@ -268,26 +268,24 @@ export default function PatientsWorkspace() {
         </div>
       </section>
 
-      {/* Discreet system update alert */}
+      {/* Visible SQL instruction alert */}
       {payload?.migrationPending && (
-        <details className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-950">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold">
-            <span className="flex items-center gap-2">
-              <Database
-                className="h-4 w-4 shrink-0 text-amber-700"
-                aria-hidden="true"
-              />
-              Atualização de recursos disponível para Pacientes e Prontuário
-            </span>
-            <span className="text-xs font-medium text-amber-800 underline">
-              Opções técnicas
-            </span>
-          </summary>
-
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-amber-200/80 pt-2.5 text-xs text-amber-900">
-            <span>
-              Habilita validação única de CPF, contato de emergência, auditoria cadastral e prontuário longitudinal imutável.
-            </span>
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3.5 text-sm text-amber-950">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 font-semibold">
+                <Database
+                  className="h-4 w-4 shrink-0 text-amber-700"
+                  aria-hidden="true"
+                />
+                Atualização de SQL disponível para Pacientes e Prontuário (Seção 7 do sql.md)
+              </div>
+              <p className="text-xs text-amber-900">
+                Execute a <strong>Seção 7 do sql.md</strong> no SQL Editor do
+                Supabase para habilitar validação única de CPF, contato de
+                emergência, auditoria cadastral e prontuário longitudinal imutável.
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => void handleCopySection7Sql()}
@@ -299,17 +297,17 @@ export default function PatientsWorkspace() {
                     className="h-3.5 w-3.5 text-emerald-600"
                     aria-hidden="true"
                   />
-                  Script copiado
+                  SQL da Seção 7 copiado
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  Copiar script técnico
+                  Copiar SQL (Seção 7)
                 </>
               )}
             </button>
           </div>
-        </details>
+        </div>
       )}
 
       {limitReached && (

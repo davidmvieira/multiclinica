@@ -221,8 +221,15 @@ export default function PatientDetailWorkspace({
       : null;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      {/* Breadcrumb Back Link */}
+    <>
+      <div
+        className={
+          officialExportOpen
+            ? 'mx-auto max-w-6xl space-y-6 print:hidden'
+            : 'mx-auto max-w-6xl space-y-6'
+        }
+      >
+        {/* Breadcrumb Back Link */}
       <div>
         <Link
           href="/pacientes"
@@ -346,23 +353,22 @@ export default function PatientDetailWorkspace({
       )}
 
       {payload.migrationPending && (
-        <details className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-950">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold">
-            <span className="flex items-center gap-2">
-              <Database
-                className="h-4 w-4 shrink-0 text-amber-700"
-                aria-hidden="true"
-              />
-              Ativação técnica pendente para prontuário e auditoria
-            </span>
-            <span className="text-xs font-medium text-amber-800 underline">
-              Opções técnicas
-            </span>
-          </summary>
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-amber-200/80 pt-2.5 text-xs text-amber-900">
-            <span>
-              Habilita gravação de registros clínicos imutáveis e notas corretivas neste prontuário.
-            </span>
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3.5 text-sm text-amber-950">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 font-semibold">
+                <Database
+                  className="h-4 w-4 shrink-0 text-amber-700"
+                  aria-hidden="true"
+                />
+                Ativação de SQL pendente para prontuário e auditoria (Seção 7 do sql.md)
+              </div>
+              <p className="text-xs text-amber-900">
+                Execute a <strong>Seção 7 do sql.md</strong> no SQL Editor do
+                Supabase para habilitar registros clínicos imutáveis e notas
+                corretivas neste prontuário.
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => void handleCopySection7Sql()}
@@ -374,17 +380,17 @@ export default function PatientDetailWorkspace({
                     className="h-3.5 w-3.5 text-emerald-600"
                     aria-hidden="true"
                   />
-                  Script copiado
+                  SQL da Seção 7 copiado
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  Copiar script técnico
+                  Copiar SQL (Seção 7)
                 </>
               )}
             </button>
           </div>
-        </details>
+        </div>
       )}
 
       {error && (
@@ -1100,6 +1106,7 @@ export default function PatientDetailWorkspace({
                     <th className="px-4 py-3">Profissional</th>
                     <th className="px-4 py-3">Especialidade</th>
                     <th className="px-4 py-3">Situação</th>
+                    <th className="px-4 py-3 text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1124,6 +1131,25 @@ export default function PatientDetailWorkspace({
                         </td>
                         <td className="px-4 py-3 text-xs font-semibold text-slate-700 whitespace-nowrap">
                           {stMeta?.label ?? appt.status}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2">
+                            <Link
+                              href="/agenda"
+                              className="text-xs font-medium text-emerald-700 hover:underline"
+                            >
+                              Ver na Agenda
+                            </Link>
+                            {appt.status === 'completed' &&
+                              payload.canAuthorClinical && (
+                                <Link
+                                  href="/evolucoes"
+                                  className="text-xs font-medium text-slate-700 hover:underline"
+                                >
+                                  Evoluções
+                                </Link>
+                              )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1184,6 +1210,7 @@ export default function PatientDetailWorkspace({
           }}
         />
       )}
+      </div>
 
       {officialExportOpen && (
         <OfficialDossierModal
@@ -1192,6 +1219,6 @@ export default function PatientDetailWorkspace({
           onClose={() => setOfficialExportOpen(false)}
         />
       )}
-    </div>
+    </>
   );
 }

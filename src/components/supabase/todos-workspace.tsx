@@ -337,10 +337,10 @@ export default function TodosWorkspace() {
                 </p>
               </div>
 
-              <details className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
-                <summary className="cursor-pointer font-semibold text-slate-800">
-                  Instruções técnicas de implantação (administrador)
-                </summary>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
+                <p className="font-semibold text-slate-800">
+                  Instruções de configuração e SQL (Seção 2 do sql.md)
+                </p>
                 <div className="mt-3 space-y-3">
                   <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white p-3 font-mono text-xs text-slate-800">
                     <div>NEXT_PUBLIC_SUPABASE_URL=https://seu-projeto...</div>
@@ -348,7 +348,7 @@ export default function TodosWorkspace() {
                   </div>
                   <div className="flex items-center justify-between gap-4">
                     <span className="font-semibold text-slate-800">
-                      Script inicial da lista de lembretes
+                      Script SQL da Seção 2 do sql.md (mural de lembretes)
                     </span>
                     <button
                       type="button"
@@ -358,12 +358,12 @@ export default function TodosWorkspace() {
                       {copiedSql ? (
                         <>
                           <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                          Copiado
+                          SQL copiado
                         </>
                       ) : (
                         <>
                           <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                          Copiar script SQL
+                          Copiar SQL (Seção 2)
                         </>
                       )}
                     </button>
@@ -372,7 +372,7 @@ export default function TodosWorkspace() {
                     {TODOS_SQL_SNIPPET}
                   </pre>
                 </div>
-              </details>
+              </div>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Link
@@ -410,35 +410,33 @@ export default function TodosWorkspace() {
               </div>
             </div>
 
-            <details className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-              <summary className="cursor-pointer text-xs font-semibold text-slate-800">
-                Opções técnicas (administrador do sistema)
-              </summary>
-              <div className="mt-3 space-y-3">
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySql()}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    {copiedSql ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                        Copiado
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        Copiar script SQL
-                      </>
-                    )}
-                  </button>
-                </div>
-                <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
-                  {TODOS_SQL_SNIPPET}
-                </pre>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800">
+                  Execute a Seção 2 do sql.md no Supabase SQL Editor
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopySql()}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  {copiedSql ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                      SQL copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      Copiar SQL (Seção 2)
+                    </>
+                  )}
+                </button>
               </div>
-            </details>
+              <pre className="mt-3 overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
+                {TODOS_SQL_SNIPPET}
+              </pre>
+            </div>
 
             <button
               type="button"

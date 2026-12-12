@@ -1,9 +1,12 @@
 'use client';
 
 import {
+  Banknote,
   Calendar,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
+  FileText,
   History,
   Plus,
   Repeat,
@@ -11,6 +14,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
 import {
@@ -28,11 +32,13 @@ import type {
   AgendaService,
   AgendaSpecialty,
   AppointmentStatus,
+  MemberRole,
   SchedulePermissionFlags,
 } from '@/types/agenda';
 
 interface AppointmentModalProps {
   timeZone: string;
+  viewerRole?: MemberRole;
   appointment: AgendaAppointment | null;
   initialScheduleId?: string;
   initialDateStr?: string;
@@ -79,6 +85,7 @@ function formatBrPhone(value: string): string {
 
 export default function AppointmentModal({
   timeZone,
+  viewerRole,
   appointment,
   initialScheduleId,
   initialDateStr,
@@ -95,6 +102,8 @@ export default function AppointmentModal({
   onSaved,
 }: AppointmentModalProps) {
   const isEditing = Boolean(appointment);
+  const canAccessClinicalShortcuts =
+    viewerRole !== 'reception' && viewerRole !== 'financial';
 
   const initialZonedStart = appointment
     ? getZonedParts(appointment.starts_at, timeZone)
@@ -493,6 +502,41 @@ export default function AppointmentModal({
             </div>
           )}
 
+          {isEditing && status === 'completed' && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5">
+              <span className="text-xs font-semibold text-emerald-950">
+                Atendimento realizado — próximos passos:
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {canAccessClinicalShortcuts && (
+                  <>
+                    <Link
+                      href="/evolucoes"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-300 bg-white px-2.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-50"
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      Registrar evolução clínica
+                    </Link>
+                    <Link
+                      href="/avaliacoes"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      Avaliações
+                    </Link>
+                  </>
+                )}
+                <Link
+                  href="/financeiro"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
+                >
+                  <Banknote className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                  Cobrança / Baixa no Financeiro
+                </Link>
+              </div>
+            </div>
+          )}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label
@@ -529,23 +573,34 @@ export default function AppointmentModal({
             </div>
 
             <div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="appt-patient"
                   className="block text-sm font-medium text-slate-700"
                 >
                   Paciente
                 </label>
-                {canManageCurrent && (
-                  <button
-                    type="button"
-                    onClick={() => setShowQuickPatient((prev) => !prev)}
-                    className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
-                  >
-                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                    {showQuickPatient ? 'Cancelar novo' : 'Novo paciente'}
-                  </button>
-                )}
+                <div className="flex items-center gap-3">
+                  {patientId && (
+                    <Link
+                      href={`/pacientes/${patientId}`}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-emerald-700 hover:underline"
+                    >
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      Ver ficha
+                    </Link>
+                  )}
+                  {canManageCurrent && (
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickPatient((prev) => !prev)}
+                      className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      {showQuickPatient ? 'Cancelar novo' : 'Novo paciente'}
+                    </button>
+                  )}
+                </div>
               </div>
               <select
                 id="appt-patient"
