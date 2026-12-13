@@ -30,6 +30,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import OfficialDossierModal from '@/components/clinical/official-dossier-modal';
+import PatientEvolutionChart from '@/components/charts/patient-evolution-chart';
 import CorrectiveNoteModal from '@/components/patients/corrective-note-modal';
 import PatientFormModal from '@/components/patients/patient-form-modal';
 import PatientRecordModal from '@/components/patients/patient-record-modal';
@@ -513,6 +514,14 @@ export default function PatientDetailWorkspace({
         {/* TAB 1: LONGITUDINAL TIMELINE */}
         {activeTab === 'timeline' && (
           <section className="space-y-4">
+            {!payload.clinicalAccessRestricted && payload.evolutionSummary && (
+              <PatientEvolutionChart
+                summary={payload.evolutionSummary}
+                patientId={patient.id}
+                canAuthorClinical={payload.canAuthorClinical}
+              />
+            )}
+
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
                 <button

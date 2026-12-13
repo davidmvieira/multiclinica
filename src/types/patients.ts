@@ -136,6 +136,47 @@ export interface PatientWorkspacePayload {
   };
 }
 
+export interface PatientEvaPoint {
+  id: string;
+  dateIso: string;
+  dateLabel: string;
+  source: 'evolution' | 'evaluation';
+  label: string;
+  evaBefore: number | null;
+  evaAfter: number | null;
+  adherenceLevel: 'total' | 'parcial' | 'baixa' | null;
+  authorName: string;
+}
+
+export interface PatientActivityBucket {
+  key: string;
+  label: string;
+  completedAppointments: number;
+  missedAppointments: number;
+  clinicalRecordsCount: number;
+  finalizedEvolutionsCount: number;
+  evaluationsCount: number;
+}
+
+export interface PatientEvolutionSummary {
+  totalCompletedSessions: number;
+  totalFinalizedEvolutions: number;
+  totalClinicalRecords: number;
+  totalEvaluations: number;
+  evaSessionsCount: number;
+  initialEva: number | null;
+  latestEva: number | null;
+  evaDelta: number | null;
+  avgSessionPainReduction: number | null;
+  adherenceCounts: {
+    total: number;
+    parcial: number;
+    baixa: number;
+  };
+  evaPoints: PatientEvaPoint[];
+  activityBuckets: PatientActivityBucket[];
+}
+
 export interface PatientDetailPayload {
   organization: AgendaOrganization;
   role: MemberRole;
@@ -148,5 +189,6 @@ export interface PatientDetailPayload {
   auditLogs: PatientAuditLog[];
   appointments: PatientAppointmentSummary[];
   professionals: { id: string; name: string }[];
+  evolutionSummary: PatientEvolutionSummary | null;
   migrationPending: boolean;
 }

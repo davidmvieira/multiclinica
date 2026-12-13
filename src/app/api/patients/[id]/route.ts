@@ -23,11 +23,15 @@ import {
 } from '@/lib/patients/server';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
+import type { EvaluationTemplateSchema } from '@/types/evaluations';
 import type {
   MedicalRecordAddendum,
   MedicalRecordEntry,
+  PatientActivityBucket,
   PatientAppointmentSummary,
   PatientAuditLog,
+  PatientEvaPoint,
+  PatientEvolutionSummary,
 } from '@/types/patients';
 
 const UUID_REGEX =
@@ -132,41 +136,77 @@ export async function GET(
     ),
   ]);
 
-  const [recordsRes, addendaRes, auditRes, appointmentsRes, professionalsRes] =
-    await Promise.all([
-      supabase
-        .from('medical_records')
-        .select('*')
-        .eq('organization_id', context.organization.id)
-        .eq('patient_id', patientId)
-        .order('occurred_at', { ascending: false })
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('medical_record_addenda')
-        .select('*')
-        .eq('organization_id', context.organization.id)
-        .eq('patient_id', patientId)
-        .order('created_at', { ascending: true }),
-      supabase
-        .from('patient_audit_logs')
-        .select('*')
-        .eq('organization_id', context.organization.id)
-        .eq('patient_id', patientId)
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('appointments')
-        .select('id, starts_at, ends_at, status, professional_id, specialty_id, notes_admin')
-        .eq('organization_id', context.organization.id)
-        .eq('patient_id', patientId)
-        .order('starts_at', { ascending: false })
-        .limit(50),
-      supabase
-        .from('professionals')
-        .select('id, name')
-        .eq('organization_id', context.organization.id)
-        .eq('is_active', true)
-        .order('name', { ascending: true }),
-    ]);
+  const [
+    recordsRes,
+    addendaRes,
+    auditRes,
+    appointmentsRes,
+    professionalsRes,
+    clinicalEvolsRes,
+    evaluationsRes,
+    templateVersionsRes,
+  ] = await Promise.all([
+    supabase
+      .from('medical_records')
+      .select('*')
+      .eq('organization_id', context.organization.id)
+      .eq('patient_id', patientId)
+      .order('occurred_at', { ascending: false })
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('medical_record_addenda')
+      .select('*')
+      .eq('organization_id', context.organization.id)
+      .eq('patient_id', patientId)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('patient_audit_logs')
+      .select('*')
+      .eq('organization_id', context.organization.id)
+      .eq('patient_id', patientId)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('appointments')
+      .select('id, starts_at, ends_at, status, professional_id, specialty_id, notes_admin')
+      .eq('organization_id', context.organization.id)
+      .eq('patient_id', patientId)
+      .order('starts_at', { ascending: false })
+      .limit(200),
+    supabase
+      .from('professionals')
+      .select('id, name')
+      .eq('organization_id', context.organization.id)
+      .eq('is_active', true)
+      .order('name', { ascending: true }),
+    canViewClinical
+      ? supabase
+          .from('clinical_evolutions')
+          .select(
+            'id, appointment_id, eva_before, eva_after, adherence_level, author_user_id, author_name, finalized_at_utc, created_at'
+          )
+          .eq('organization_id', context.organization.id)
+          .eq('patient_id', patientId)
+          .eq('status', 'finalized')
+          .order('created_at', { ascending: true })
+      : Promise.resolve({ data: null, error: null }),
+    canViewClinical
+      ? supabase
+          .from('evaluations')
+          .select(
+            'id, template_name, template_version_id, answers, author_name, finalized_at_utc, created_at'
+          )
+          .eq('organization_id', context.organization.id)
+          .eq('patient_id', patientId)
+          .eq('status', 'finalized')
+          .order('finalized_at_utc', { ascending: true })
+      : Promise.resolve({ data: null, error: null }),
+    canViewClinical
+      ? supabase
+          .from('evaluation_template_versions')
+          .select('id, schema_json')
+          .eq('organization_id', context.organization.id)
+      : Promise.resolve({ data: null, error: null }),
+  ]);
 
   if (
     isMissingAgendaTableError(recordsRes.error) ||
@@ -236,6 +276,255 @@ export async function GET(
     notes_admin: a.notes_admin,
   }));
 
+  let evolutionSummary: PatientEvolutionSummary | null = null;
+  if (canViewClinical) {
+    const tz = context.organization.timezone || 'America/Sao_Paulo';
+    const formatShortDate = (iso: string) => {
+      try {
+        return new Intl.DateTimeFormat('pt-BR', {
+          timeZone: tz,
+          day: '2-digit',
+          month: '2-digit',
+        }).format(new Date(iso));
+      } catch {
+        return iso.slice(5, 10).split('-').reverse().join('/');
+      }
+    };
+    const toMonthKey = (iso: string) => {
+      try {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: tz,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).formatToParts(new Date(iso));
+        const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
+        const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+        return `${y}-${m}`;
+      } catch {
+        return iso.slice(0, 7);
+      }
+    };
+    const toMonthLabel = (ym: string) => {
+      const [y, m] = ym.split('-');
+      return `${m}/${y.slice(2)}`;
+    };
+
+    const apptStartsById = new Map(appointments.map((a) => [a.id, a.starts_at]));
+    const evRows =
+      !clinicalEvolsRes.error && clinicalEvolsRes.data
+        ? (clinicalEvolsRes.data as Array<{
+            id: string;
+            appointment_id: string;
+            eva_before: number | null;
+            eva_after: number | null;
+            adherence_level: 'total' | 'parcial' | 'baixa' | null;
+            author_user_id: string;
+            author_name: string;
+            finalized_at_utc: string | null;
+            created_at: string;
+          }>)
+        : [];
+
+    const evalRows =
+      !evaluationsRes.error && evaluationsRes.data
+        ? (evaluationsRes.data as Array<{
+            id: string;
+            template_name: string;
+            template_version_id: string;
+            answers: Record<string, unknown> | null;
+            author_name: string;
+            finalized_at_utc: string | null;
+            created_at: string;
+          }>)
+        : [];
+
+    const versionSchemaById = new Map<string, EvaluationTemplateSchema>();
+    if (!templateVersionsRes.error && templateVersionsRes.data) {
+      for (const tv of templateVersionsRes.data as Array<{
+        id: string;
+        schema_json: EvaluationTemplateSchema;
+      }>) {
+        versionSchemaById.set(tv.id, tv.schema_json);
+      }
+    }
+
+    const evaPoints: PatientEvaPoint[] = [];
+    const adherenceCounts = { total: 0, parcial: 0, baixa: 0 };
+    const monthMap = new Map<string, PatientActivityBucket>();
+    const ensureMonth = (key: string): PatientActivityBucket => {
+      let existing = monthMap.get(key);
+      if (!existing) {
+        existing = {
+          key,
+          label: toMonthLabel(key),
+          completedAppointments: 0,
+          missedAppointments: 0,
+          clinicalRecordsCount: 0,
+          finalizedEvolutionsCount: 0,
+          evaluationsCount: 0,
+        };
+        monthMap.set(key, existing);
+      }
+      return existing;
+    };
+
+    let totalCompletedSessions = 0;
+    for (const appt of appointments) {
+      const ym = toMonthKey(appt.starts_at);
+      if (appt.status === 'completed') {
+        totalCompletedSessions += 1;
+        ensureMonth(ym).completedAppointments += 1;
+      } else if (appt.status === 'canceled' || appt.status === 'no_show') {
+        ensureMonth(ym).missedAppointments += 1;
+      }
+    }
+
+    for (const ev of evRows) {
+      const dateIso =
+        apptStartsById.get(ev.appointment_id) ??
+        ev.finalized_at_utc ??
+        ev.created_at;
+      const ym = toMonthKey(dateIso);
+      const bucket = ensureMonth(ym);
+      bucket.finalizedEvolutionsCount += 1;
+      bucket.clinicalRecordsCount += 1;
+
+      if (ev.adherence_level) {
+        adherenceCounts[ev.adherence_level] += 1;
+      }
+
+      if (ev.eva_before !== null || ev.eva_after !== null) {
+        evaPoints.push({
+          id: `evol-${ev.id}`,
+          dateIso,
+          dateLabel: formatShortDate(dateIso),
+          source: 'evolution',
+          label: 'Evolução de sessão',
+          evaBefore: ev.eva_before,
+          evaAfter: ev.eva_after,
+          adherenceLevel: ev.adherence_level,
+          authorName: ev.author_name,
+        });
+      }
+    }
+
+    for (const evalItem of evalRows) {
+      const dateIso = evalItem.finalized_at_utc ?? evalItem.created_at;
+      const ym = toMonthKey(dateIso);
+      ensureMonth(ym).evaluationsCount += 1;
+
+      const schema = versionSchemaById.get(evalItem.template_version_id);
+      if (schema && evalItem.answers) {
+        const evaValues: number[] = [];
+        for (const sec of schema.sections ?? []) {
+          for (const field of sec.fields ?? []) {
+            if (field.type === 'scale_eva') {
+              const rawVal = evalItem.answers[field.id];
+              if (
+                typeof rawVal === 'number' &&
+                Number.isFinite(rawVal) &&
+                rawVal >= 0 &&
+                rawVal <= 10
+              ) {
+                evaValues.push(rawVal);
+              }
+            }
+          }
+        }
+        if (evaValues.length > 0) {
+          const avgEvalEva =
+            Math.round(
+              (evaValues.reduce((acc, v) => acc + v, 0) / evaValues.length) * 10
+            ) / 10;
+          evaPoints.push({
+            id: `eval-${evalItem.id}`,
+            dateIso,
+            dateLabel: formatShortDate(dateIso),
+            source: 'evaluation',
+            label: evalItem.template_name,
+            evaBefore: avgEvalEva,
+            evaAfter: null,
+            adherenceLevel: null,
+            authorName: evalItem.author_name,
+          });
+        }
+      }
+    }
+
+    // Count standalone clinical records from medical_records (without double-counting synced clinical_evolutions)
+    let standaloneClinicalCount = 0;
+    for (const rec of records) {
+      if (rec.category !== 'clinical' || !rec.is_finalized) continue;
+      const isMirroredSync =
+        rec.record_type === 'evolucao' &&
+        evRows.some((ev) => {
+          const evStartsAt = apptStartsById.get(ev.appointment_id) ?? null;
+          return (
+            (rec.finalized_at &&
+              ev.finalized_at_utc &&
+              rec.finalized_at === ev.finalized_at_utc &&
+              rec.author_user_id === ev.author_user_id) ||
+            (rec.author_user_id === ev.author_user_id &&
+              evStartsAt &&
+              rec.occurred_at === evStartsAt &&
+              rec.title.startsWith('Evolução Clínica ·'))
+          );
+        });
+      if (!isMirroredSync) {
+        standaloneClinicalCount += 1;
+        ensureMonth(toMonthKey(rec.occurred_at || rec.created_at))
+          .clinicalRecordsCount += 1;
+      }
+    }
+
+    evaPoints.sort((a, b) => Date.parse(a.dateIso) - Date.parse(b.dateIso));
+
+    const firstEvaPoint = evaPoints[0] ?? null;
+    const lastEvaPoint = evaPoints[evaPoints.length - 1] ?? null;
+    const initialEva = firstEvaPoint
+      ? firstEvaPoint.evaBefore ?? firstEvaPoint.evaAfter
+      : null;
+    const latestEva = lastEvaPoint
+      ? lastEvaPoint.evaAfter ?? lastEvaPoint.evaBefore
+      : null;
+    const evaDelta =
+      initialEva !== null && latestEva !== null
+        ? Math.round((latestEva - initialEva) * 10) / 10
+        : null;
+
+    const pairedReductions = evaPoints
+      .filter((p) => p.evaBefore !== null && p.evaAfter !== null)
+      .map((p) => (p.evaBefore as number) - (p.evaAfter as number));
+    const avgSessionPainReduction =
+      pairedReductions.length > 0
+        ? Math.round(
+            (pairedReductions.reduce((acc, v) => acc + v, 0) /
+              pairedReductions.length) *
+              10
+          ) / 10
+        : null;
+
+    const activityBuckets = Array.from(monthMap.values()).sort((a, b) =>
+      a.key.localeCompare(b.key)
+    );
+
+    evolutionSummary = {
+      totalCompletedSessions,
+      totalFinalizedEvolutions: evRows.length,
+      totalClinicalRecords: evRows.length + standaloneClinicalCount,
+      totalEvaluations: evalRows.length,
+      evaSessionsCount: evaPoints.length,
+      initialEva,
+      latestEva,
+      evaDelta,
+      avgSessionPainReduction,
+      adherenceCounts,
+      evaPoints,
+      activityBuckets,
+    };
+  }
+
   const response = NextResponse.json({
     organization: context.organization,
     role: context.role,
@@ -248,6 +537,7 @@ export async function GET(
     auditLogs,
     appointments,
     professionals: (professionalsRes.data ?? []) as { id: string; name: string }[],
+    evolutionSummary,
     migrationPending,
   });
 

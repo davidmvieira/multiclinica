@@ -143,6 +143,7 @@ export async function GET(
     evolsRes,
     rectsRes,
     medRecordsRes,
+    medAddendaRes,
   ] = await Promise.all([
     (async () => {
       const res = await supabase
@@ -211,7 +212,14 @@ export async function GET(
       .eq('organization_id', context.organization.id)
       .eq('patient_id', patientId)
       .eq('is_finalized', true)
-      .order('occurred_at', { ascending: false }),
+      .order('occurred_at', { ascending: false })
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('medical_record_addenda')
+      .select('*')
+      .eq('organization_id', context.organization.id)
+      .eq('patient_id', patientId)
+      .order('created_at', { ascending: true }),
   ]);
 
   const profList = profsRes.data ?? [];
@@ -319,9 +327,53 @@ export async function GET(
     };
   });
 
-  const medicalRecords = !medRecordsRes.error
-    ? ((medRecordsRes.data ?? []) as MedicalRecordEntry[])
+  const addendaByRecordId = new Map<
+    string,
+    MedicalRecordEntry['addenda']
+  >();
+  if (!medAddendaRes.error && medAddendaRes.data) {
+    for (const item of medAddendaRes.data as MedicalRecordEntry['addenda']) {
+      const list = addendaByRecordId.get(item.record_id) ?? [];
+      list.push(item);
+      addendaByRecordId.set(item.record_id, list);
+    }
+  }
+
+  const rawMedicalRecords: MedicalRecordEntry[] = !medRecordsRes.error
+    ? ((medRecordsRes.data ?? []) as Omit<MedicalRecordEntry, 'addenda'>[]).map(
+        (rec) => ({
+          ...rec,
+          addenda: addendaByRecordId.get(rec.id) ?? [],
+        })
+      )
     : [];
+
+  // Deduplicate rows auto-synced from finalized clinical_evolutions so standalone Prontuário records aren't duplicated
+  const medicalRecords = rawMedicalRecords.filter((rec) => {
+    if (rec.category !== 'clinical' || rec.record_type !== 'evolucao') {
+      return true;
+    }
+    const mirrorsClinicalEvolution = evolutions.some((ev) => {
+      if (
+        rec.finalized_at &&
+        ev.finalized_at_utc &&
+        rec.finalized_at === ev.finalized_at_utc &&
+        rec.author_user_id === ev.author_user_id
+      ) {
+        return true;
+      }
+      if (
+        rec.author_user_id === ev.author_user_id &&
+        ev.appointment_starts_at &&
+        rec.occurred_at === ev.appointment_starts_at &&
+        rec.title.startsWith('Evolução Clínica ·')
+      ) {
+        return true;
+      }
+      return false;
+    });
+    return !mirrorsClinicalEvolution;
+  });
 
   const issuedAtUtc = new Date().toISOString();
   const sourceIp = extractSourceIp(req);

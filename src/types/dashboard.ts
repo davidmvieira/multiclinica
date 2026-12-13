@@ -48,6 +48,8 @@ export interface DashboardOverviewMetrics {
   noShowAppointments: number;
   attendanceRatePct: number;
   pendingEvolutionsCount: number;
+  finalizedEvolutionsCount: number;
+  avgEvaImprovement: number | null;
   expectedRevenueCents: number;
   receivedRevenueCents: number;
   openBalanceCents: number;
@@ -106,6 +108,20 @@ export interface DashboardPendingChargeItem {
   billingOrigin: 'particular_single' | 'particular_package' | 'insurance';
 }
 
+export interface DashboardEvolutionPoint {
+  key: string;
+  label: string;
+  completedAppointments: number;
+  totalAppointments: number;
+  missedAppointments: number;
+  finalizedEvolutions: number;
+  avgEvaBefore: number | null;
+  avgEvaAfter: number | null;
+  evaSampleCount: number;
+  receivedCents: number;
+  expectedCents: number;
+}
+
 export interface DashboardTodayDigest {
   dateYmd: string;
   appointments: DashboardAppointmentSummaryItem[];
@@ -150,6 +166,8 @@ export interface DashboardPayload {
   specialties: DashboardSpecialtyOption[];
   professionals: DashboardProfessionalOption[];
   overviewMetrics: DashboardOverviewMetrics;
+  evolutionGranularity: 'day' | 'month';
+  evolutionSeries: DashboardEvolutionPoint[];
   professionalBreakdown: DashboardProfessionalBreakdownRow[];
   recentAppointments: DashboardAppointmentSummaryItem[];
   pendingEvolutions: DashboardPendingEvolutionItem[];

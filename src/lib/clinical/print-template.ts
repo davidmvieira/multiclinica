@@ -1,7 +1,10 @@
 import { APPOINTMENT_STATUS_META } from '@/lib/agenda/constants';
 import { getSafeLogoSrc } from '@/lib/branding/logo';
 import { ADHERENCE_LABELS } from '@/lib/evolutions/server';
-import { PATIENT_STATUS_META } from '@/lib/patients/constants';
+import {
+  PATIENT_STATUS_META,
+  getRecordSubtypeLabel,
+} from '@/lib/patients/constants';
 import type { AppointmentStatus } from '@/types/agenda';
 import type {
   EvaluationAnswerValue,
@@ -16,6 +19,7 @@ import type {
   EvolutionRectificationRecord,
   OfficialClinicalDossierPayload,
 } from '@/types/evolutions';
+import type { MedicalRecordEntry } from '@/types/patients';
 
 export const CLINICAL_NORMATIVE_BASIS = [
   'COFFITO Res. 414/2012',
@@ -769,52 +773,124 @@ export function buildOfficialDossierHtml(
         .join('')
     : '';
 
+  const standaloneClinicalRecords = dossier.medicalRecords.filter(
+    (r) => r.category === 'clinical'
+  );
+  const attachedDocumentRecords = dossier.medicalRecords.filter(
+    (r) => r.category === 'document'
+  );
+  const totalEvolutionEntriesCount =
+    dossier.evolutions.length + standaloneClinicalRecords.length;
+
+  const sectionThreeItems: Array<
+    | { kind: 'evolution'; sortAt: string; ev: ClinicalEvolutionRecord }
+    | { kind: 'record'; sortAt: string; rec: MedicalRecordEntry }
+  > = [
+    ...dossier.evolutions.map((ev) => ({
+      kind: 'evolution' as const,
+      sortAt: ev.appointment_starts_at || ev.finalized_at_utc || ev.created_at,
+      ev,
+    })),
+    ...standaloneClinicalRecords.map((rec) => ({
+      kind: 'record' as const,
+      sortAt: rec.occurred_at || rec.finalized_at || rec.created_at,
+      rec,
+    })),
+  ].sort((a, b) => Date.parse(b.sortAt) - Date.parse(a.sortAt));
+
   const evolsHtml = scope.includeEvolutions
-    ? dossier.evolutions
-        .map((ev) => {
-          const rectsHtml = (ev.rectifications ?? [])
+    ? sectionThreeItems
+        .map((item) => {
+          if (item.kind === 'evolution') {
+            const ev = item.ev;
+            const rectsHtml = (ev.rectifications ?? [])
+              .map(
+                (r) => `<div class="rectification-note">
+                  <strong>Nota de Retificação · ${escapeHtml(formatDocumentUtcShort(r.created_at_utc))}</strong> — ${escapeHtml(r.author_name)} (${escapeHtml(r.author_council_number || '—')})<br/>
+                  <em>Justificativa:</em> ${escapeHtml(r.justification)}<br/>
+                  <span style="white-space:pre-line;">${escapeHtml(r.rectified_content)}</span>
+                </div>`
+              )
+              .join('');
+            return `<div class="record-block">
+              <div class="record-header">
+                <p class="record-title">Sessão de ${escapeHtml(formatDocumentDateTime(ev.appointment_starts_at || ev.created_at, tz))}${ev.service_name ? ` · ${escapeHtml(ev.service_name)}` : ''}</p>
+                <span class="record-meta">Assinada em ${escapeHtml(formatDocumentUtcShort(ev.finalized_at_utc || ev.created_at))}</span>
+              </div>
+              <div class="prose-block">
+                <div class="prose-label">Evolução Clínica Compartilhada (SharedClinicalNote)</div>
+                <p class="prose-body">${escapeHtml(ev.shared_clinical_note)}</p>
+              </div>
+              ${
+                ev.procedures_performed || ev.patient_response || ev.eva_before !== null || ev.eva_after !== null || ev.adherence_level
+                  ? `<table class="kv-table" style="margin-top:8px;"><tbody>
+                      ${ev.procedures_performed ? `<tr><td class="kv-key">Condutas / Recursos Aplicados</td><td class="kv-val">${escapeHtml(ev.procedures_performed)}</td></tr>` : ''}
+                      ${ev.patient_response ? `<tr><td class="kv-key">Resposta Clínica</td><td class="kv-val">${escapeHtml(ev.patient_response)}</td></tr>` : ''}
+                      ${ev.eva_before !== null || ev.eva_after !== null || ev.adherence_level ? `<tr><td class="kv-key">Parâmetros Clínicos</td><td class="kv-val mono">EVA Pré: ${escapeHtml(ev.eva_before ?? '—')}/10 · EVA Pós: ${escapeHtml(ev.eva_after ?? '—')}/10${ev.adherence_level ? ` · Adesão: ${escapeHtml(ADHERENCE_LABELS[ev.adherence_level])}` : ''}</td></tr>` : ''}
+                    </tbody></table>`
+                  : ''
+              }
+              ${
+                ev.restricted_clinical_record
+                  ? `<div class="restricted-notice"><strong>Registro Restrito (${escapeHtml(ev.restricted_category || 'Autor')}):</strong><br/><span style="white-space:pre-line;">${escapeHtml(ev.restricted_clinical_record)}</span></div>`
+                  : ev.restrictedRecordHidden
+                    ? `<div class="restricted-notice">Registro Restrito preservado exclusivamente ao autor responsável (LGPD Art. 11).</div>`
+                    : ''
+              }
+              ${rectsHtml}
+              <div class="author-attestation">
+                <span>Autoria Inalterável: ${escapeHtml(ev.author_name)} · ${escapeHtml(ev.author_council_number || 'Registro não informado')}</span>
+                <span>IP: ${escapeHtml(ev.source_ip)}</span>
+              </div>
+            </div>`;
+          }
+
+          const rec = item.rec;
+          const subtypeLabel = getRecordSubtypeLabel(
+            rec.category,
+            rec.record_type
+          );
+          const addendaHtml = (rec.addenda ?? [])
             .map(
-              (r) => `<div class="rectification-note">
-                <strong>Nota de Retificação · ${escapeHtml(formatDocumentUtcShort(r.created_at_utc))}</strong> — ${escapeHtml(r.author_name)} (${escapeHtml(r.author_council_number || '—')})<br/>
-                <em>Justificativa:</em> ${escapeHtml(r.justification)}<br/>
-                <span style="white-space:pre-line;">${escapeHtml(r.rectified_content)}</span>
+              (ad) => `<div class="rectification-note">
+                <strong>Nota Corretiva · ${escapeHtml(formatDocumentUtcShort(ad.created_at))}</strong> — ${escapeHtml(ad.author_name)}${ad.author_email ? ` (${escapeHtml(ad.author_email)})` : ''}<br/>
+                <em>Justificativa:</em> ${escapeHtml(ad.justification)}<br/>
+                <span style="white-space:pre-line;">${escapeHtml(ad.content)}</span>
               </div>`
             )
             .join('');
+
           return `<div class="record-block">
             <div class="record-header">
-              <p class="record-title">Sessão de ${escapeHtml(formatDocumentDateTime(ev.appointment_starts_at || ev.created_at, tz))}${ev.service_name ? ` · ${escapeHtml(ev.service_name)}` : ''}</p>
-              <span class="record-meta">Assinada em ${escapeHtml(formatDocumentUtcShort(ev.finalized_at_utc || ev.created_at))}</span>
+              <div>
+                <div class="diagnosis-item-label">${escapeHtml(subtypeLabel)}</div>
+                <p class="record-title">${escapeHtml(rec.title)}</p>
+              </div>
+              <span class="record-meta">Ocorrência: ${escapeHtml(formatDocumentDateTime(rec.occurred_at, tz))} · ${escapeHtml(formatDocumentUtcShort(rec.finalized_at || rec.created_at))}</span>
             </div>
             <div class="prose-block">
-              <div class="prose-label">Evolução Clínica Compartilhada (SharedClinicalNote)</div>
-              <p class="prose-body">${escapeHtml(ev.shared_clinical_note)}</p>
+              <p class="prose-body">${escapeHtml(rec.content)}</p>
             </div>
-            ${
-              ev.procedures_performed || ev.patient_response || ev.eva_before !== null || ev.eva_after !== null
-                ? `<table class="kv-table" style="margin-top:8px;"><tbody>
-                    ${ev.procedures_performed ? `<tr><td class="kv-key">Condutas / Recursos Aplicados</td><td class="kv-val">${escapeHtml(ev.procedures_performed)}</td></tr>` : ''}
-                    ${ev.patient_response ? `<tr><td class="kv-key">Resposta Clínica</td><td class="kv-val">${escapeHtml(ev.patient_response)}</td></tr>` : ''}
-                    ${ev.eva_before !== null || ev.eva_after !== null || ev.adherence_level ? `<tr><td class="kv-key">Parâmetros Clínicos</td><td class="kv-val mono">EVA Pré: ${escapeHtml(ev.eva_before ?? '—')}/10 · EVA Pós: ${escapeHtml(ev.eva_after ?? '—')}/10${ev.adherence_level ? ` · Adesão: ${escapeHtml(ADHERENCE_LABELS[ev.adherence_level])}` : ''}</td></tr>` : ''}
-                  </tbody></table>`
-                : ''
-            }
-            ${
-              ev.restricted_clinical_record
-                ? `<div class="restricted-notice"><strong>Registro Restrito (${escapeHtml(ev.restricted_category || 'Autor')}):</strong><br/><span style="white-space:pre-line;">${escapeHtml(ev.restricted_clinical_record)}</span></div>`
-                : ev.restrictedRecordHidden
-                  ? `<div class="restricted-notice">Registro Restrito preservado exclusivamente ao autor responsável (LGPD Art. 11).</div>`
-                  : ''
-            }
-            ${rectsHtml}
+            ${addendaHtml}
             <div class="author-attestation">
-              <span>Autoria Inalterável: ${escapeHtml(ev.author_name)} · ${escapeHtml(ev.author_council_number || 'Registro não informado')}</span>
-              <span>IP: ${escapeHtml(ev.source_ip)}</span>
+              <span>Autoria Inalterável: ${escapeHtml(rec.author_name)}${rec.author_email ? ` · ${escapeHtml(rec.author_email)}` : ''}</span>
+              <span>Registro de Prontuário Imutável</span>
             </div>
           </div>`;
         })
         .join('')
     : '';
+
+  const docsHtml = attachedDocumentRecords
+    .map(
+      (doc) => `<tr>
+        <td class="mono" style="white-space:nowrap;">${escapeHtml(formatDocumentDateTime(doc.occurred_at, tz))}</td>
+        <td>${escapeHtml(getRecordSubtypeLabel('document', doc.record_type))}</td>
+        <td><strong>${escapeHtml(doc.title)}</strong>${doc.document_name ? `<br/><span class="mono" style="font-size:10px;color:#64748b;">Anexo: ${escapeHtml(doc.document_name)}</span>` : ''}</td>
+        <td>${escapeHtml(doc.author_name)}</td>
+      </tr>`
+    )
+    .join('');
 
   const patientIdentifier =
     dossier.patient.cpf ||
@@ -841,8 +917,14 @@ export function buildOfficialDossierHtml(
     }
     ${
       scope.includeEvolutions
-        ? `<div class="section-heading"><h2>III. Evoluções Clínicas Diárias e Retificações</h2><span class="section-count">${dossier.evolutions.length} evolução(ões)</span></div>
-          ${evolsHtml || '<p class="empty-state">Nenhuma evolução clínica concluída.</p>'}`
+        ? `<div class="section-heading"><h2>III. Evoluções Clínicas Diárias e Registros de Prontuário</h2><span class="section-count">${totalEvolutionEntriesCount} registro(s)</span></div>
+          ${evolsHtml || '<p class="empty-state">Nenhuma evolução ou registro clínico concluído.</p>'}`
+        : ''
+    }
+    ${
+      attachedDocumentRecords.length > 0
+        ? `<div class="section-heading"><h2>IV. Documentos Clínicos Anexados</h2><span class="section-count">${attachedDocumentRecords.length} documento(s)</span></div>
+          <table class="ledger-table"><thead><tr><th>Data</th><th>Tipo</th><th>Título / Arquivo</th><th>Responsável</th></tr></thead><tbody>${docsHtml}</tbody></table>`
         : ''
     }
   `;

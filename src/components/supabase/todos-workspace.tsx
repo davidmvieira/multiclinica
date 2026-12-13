@@ -32,6 +32,7 @@ import {
   type FormEvent,
 } from 'react';
 
+import DashboardEvolutionChart from '@/components/charts/dashboard-evolution-chart';
 import ClinicSetupChecklist from '@/components/onboarding/clinic-setup-checklist';
 import { APPOINTMENT_STATUS_META, ROLE_LABELS } from '@/lib/agenda/constants';
 import {
@@ -1161,6 +1162,19 @@ export default function TodosWorkspace() {
                       )
                     )}
                   </section>
+
+                  {/* Role-aware Evolution Chart (Professional & Clinic Overview) */}
+                  <DashboardEvolutionChart
+                    series={dashboard.evolutionSeries ?? []}
+                    granularity={dashboard.evolutionGranularity ?? 'day'}
+                    period={period}
+                    visibility={visibility}
+                    isProfessionalView={isLockedToOwnProfessional}
+                    finalizedEvolutionsCount={
+                      metrics?.finalizedEvolutionsCount ?? 0
+                    }
+                    avgEvaImprovement={metrics?.avgEvaImprovement ?? null}
+                  />
 
                   {/* Daily Digest Card (Alert Readiness) */}
                   {visibility.show_daily_digest && (

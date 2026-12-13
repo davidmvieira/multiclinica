@@ -25,9 +25,16 @@ import {
   printWithDocumentTitle,
 } from '@/lib/clinical/print-template';
 import { ADHERENCE_LABELS } from '@/lib/evolutions/server';
-import { PATIENT_STATUS_META } from '@/lib/patients/constants';
+import {
+  PATIENT_STATUS_META,
+  getRecordSubtypeLabel,
+} from '@/lib/patients/constants';
 import type { AppointmentStatus } from '@/types/agenda';
-import type { OfficialClinicalDossierPayload } from '@/types/evolutions';
+import type {
+  ClinicalEvolutionRecord,
+  OfficialClinicalDossierPayload,
+} from '@/types/evolutions';
+import type { MedicalRecordEntry } from '@/types/patients';
 
 interface OfficialDossierModalProps {
   patientId: string;
@@ -88,6 +95,9 @@ export default function OfficialDossierModal({
       appointments: includeAppointments ? dossier.appointments : [],
       evaluations: includeEvaluations ? dossier.evaluations : [],
       evolutions: includeEvolutions ? dossier.evolutions : [],
+      medicalRecords: dossier.medicalRecords.filter(
+        (rec) => includeEvolutions || rec.category !== 'clinical'
+      ),
     };
     const blob = new Blob([JSON.stringify(exportObj, null, 2)], {
       type: 'application/json;charset=utf-8',
@@ -134,6 +144,33 @@ export default function OfficialDossierModal({
   }
 
   const tz = dossier?.organization.timezone || 'America/Sao_Paulo';
+  const standaloneClinicalRecords = dossier
+    ? dossier.medicalRecords.filter((r) => r.category === 'clinical')
+    : [];
+  const attachedDocumentRecords = dossier
+    ? dossier.medicalRecords.filter((r) => r.category === 'document')
+    : [];
+  const totalEvolutionEntriesCount =
+    (dossier?.evolutions.length ?? 0) + standaloneClinicalRecords.length;
+
+  const sectionThreeItems: Array<
+    | { kind: 'evolution'; sortAt: string; ev: ClinicalEvolutionRecord }
+    | { kind: 'record'; sortAt: string; rec: MedicalRecordEntry }
+  > = dossier
+    ? [
+        ...dossier.evolutions.map((ev) => ({
+          kind: 'evolution' as const,
+          sortAt: ev.appointment_starts_at || ev.finalized_at_utc || ev.created_at,
+          ev,
+        })),
+        ...standaloneClinicalRecords.map((rec) => ({
+          kind: 'record' as const,
+          sortAt: rec.occurred_at || rec.finalized_at || rec.created_at,
+          rec,
+        })),
+      ].sort((a, b) => Date.parse(b.sortAt) - Date.parse(a.sortAt))
+    : [];
+
   const patientIdentifier = dossier
     ? dossier.patient.cpf ||
       (dossier.patient.alt_identifier_value
@@ -229,7 +266,7 @@ export default function OfficialDossierModal({
               onChange={(e) => setIncludeEvolutions(e.target.checked)}
               className="rounded border-slate-300 text-emerald-600"
             />
-            Evoluções &amp; Retificações ({dossier?.evolutions.length ?? 0})
+            Evoluções &amp; Retificações ({totalEvolutionEntriesCount})
           </label>
         </div>
 
@@ -547,162 +584,287 @@ export default function OfficialDossierModal({
                 </section>
               )}
 
-              {/* Section III: Daily Evolutions & Rectifications */}
+              {/* Section III: Daily Evolutions, Prontuário Clinical Records & Rectifications */}
               {includeEvolutions && (
                 <section className="space-y-4">
                   <div className="flex items-baseline justify-between border-b-[1.5px] border-slate-900 pb-1">
                     <h2 className="text-xs font-bold uppercase tracking-[0.06em] text-slate-950">
-                      III. Evoluções Clínicas Diárias e Notas de Retificação
+                      III. Evoluções Clínicas Diárias e Registros de Prontuário
                     </h2>
                     <span className="font-mono text-[10px] text-slate-500 tabular-nums">
-                      {dossier.evolutions.length} evolução(ões)
+                      {totalEvolutionEntriesCount} registro(s)
                     </span>
                   </div>
-                  {dossier.evolutions.length === 0 ? (
+                  {sectionThreeItems.length === 0 ? (
                     <p className="py-1 text-xs text-slate-500">
-                      Nenhuma evolução clínica concluída.
+                      Nenhuma evolução ou registro clínico concluído.
                     </p>
                   ) : (
-                    dossier.evolutions.map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="border-y border-slate-300 py-3.5 text-xs space-y-2.5"
-                      >
-                        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-2 print-avoid-break">
-                          <h3 className="text-[13px] font-bold text-slate-950">
-                            Sessão de{' '}
-                            <span className="font-mono tabular-nums">
-                              {formatDocumentDateTime(
-                                ev.appointment_starts_at || ev.created_at,
-                                tz
-                              )}
-                            </span>
-                            {ev.service_name ? ` · ${ev.service_name}` : ''}
-                          </h3>
-                          <span className="font-mono text-[10px] text-slate-600 tabular-nums">
-                            Assinada em{' '}
-                            {formatDocumentUtcShort(
-                              ev.finalized_at_utc || ev.created_at
+                    sectionThreeItems.map((item) => {
+                      if (item.kind === 'evolution') {
+                        const ev = item.ev;
+                        return (
+                          <div
+                            key={`evol-${ev.id}`}
+                            className="space-y-2.5 border-y border-slate-300 py-3.5 text-xs"
+                          >
+                            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-2 print-avoid-break">
+                              <h3 className="text-[13px] font-bold text-slate-950">
+                                Sessão de{' '}
+                                <span className="font-mono tabular-nums">
+                                  {formatDocumentDateTime(
+                                    ev.appointment_starts_at || ev.created_at,
+                                    tz
+                                  )}
+                                </span>
+                                {ev.service_name ? ` · ${ev.service_name}` : ''}
+                              </h3>
+                              <span className="font-mono text-[10px] text-slate-600 tabular-nums">
+                                Assinada em{' '}
+                                {formatDocumentUtcShort(
+                                  ev.finalized_at_utc || ev.created_at
+                                )}
+                              </span>
+                            </div>
+
+                            <div>
+                              <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+                                Evolução Clínica Compartilhada (SharedClinicalNote)
+                              </p>
+                              <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-slate-950">
+                                {ev.shared_clinical_note}
+                              </p>
+                            </div>
+
+                            {(ev.procedures_performed ||
+                              ev.patient_response ||
+                              ev.eva_before !== null ||
+                              ev.eva_after !== null ||
+                              ev.adherence_level) && (
+                              <table className="w-full border-collapse border-t border-slate-200 text-[11.5px] print-avoid-break">
+                                <tbody className="divide-y divide-slate-100">
+                                  {ev.procedures_performed && (
+                                    <tr>
+                                      <td className="w-[38%] py-1.5 pr-3 align-top font-medium text-slate-600">
+                                        Condutas e Recursos Aplicados
+                                      </td>
+                                      <td className="py-1.5 align-top whitespace-pre-line text-slate-950">
+                                        {ev.procedures_performed}
+                                      </td>
+                                    </tr>
+                                  )}
+                                  {ev.patient_response && (
+                                    <tr>
+                                      <td className="w-[38%] py-1.5 pr-3 align-top font-medium text-slate-600">
+                                        Resposta Clínica
+                                      </td>
+                                      <td className="py-1.5 align-top whitespace-pre-line text-slate-950">
+                                        {ev.patient_response}
+                                      </td>
+                                    </tr>
+                                  )}
+                                  {(ev.eva_before !== null ||
+                                    ev.eva_after !== null ||
+                                    ev.adherence_level) && (
+                                    <tr>
+                                      <td className="w-[38%] py-1.5 pr-3 align-top font-medium text-slate-600">
+                                        Parâmetros Objetivos
+                                      </td>
+                                      <td className="py-1.5 align-top font-mono text-[11px] text-slate-900 tabular-nums">
+                                        EVA Pré: {ev.eva_before ?? '—'}/10 · EVA Pós:{' '}
+                                        {ev.eva_after ?? '—'}/10
+                                        {ev.adherence_level
+                                          ? ` · Adesão: ${ADHERENCE_LABELS[ev.adherence_level]}`
+                                          : ''}
+                                      </td>
+                                    </tr>
+                                  )}
+                                </tbody>
+                              </table>
                             )}
-                          </span>
-                        </div>
 
-                        <div>
-                          <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
-                            Evolução Clínica Compartilhada (SharedClinicalNote)
-                          </p>
-                          <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-slate-950">
-                            {ev.shared_clinical_note}
-                          </p>
-                        </div>
-
-                        {(ev.procedures_performed ||
-                          ev.patient_response ||
-                          ev.eva_before !== null ||
-                          ev.eva_after !== null ||
-                          ev.adherence_level) && (
-                          <table className="w-full border-collapse border-t border-slate-200 text-[11.5px] print-avoid-break">
-                            <tbody className="divide-y divide-slate-100">
-                              {ev.procedures_performed && (
-                                <tr>
-                                  <td className="w-[38%] py-1.5 pr-3 align-top font-medium text-slate-600">
-                                    Condutas e Recursos Aplicados
-                                  </td>
-                                  <td className="py-1.5 align-top whitespace-pre-line text-slate-950">
-                                    {ev.procedures_performed}
-                                  </td>
-                                </tr>
-                              )}
-                              {ev.patient_response && (
-                                <tr>
-                                  <td className="w-[38%] py-1.5 pr-3 align-top font-medium text-slate-600">
-                                    Resposta Clínica
-                                  </td>
-                                  <td className="py-1.5 align-top whitespace-pre-line text-slate-950">
-                                    {ev.patient_response}
-                                  </td>
-                                </tr>
-                              )}
-                              {(ev.eva_before !== null ||
-                                ev.eva_after !== null ||
-                                ev.adherence_level) && (
-                                <tr>
-                                  <td className="w-[38%] py-1.5 pr-3 align-top font-medium text-slate-600">
-                                    Parâmetros Objetivos
-                                  </td>
-                                  <td className="py-1.5 align-top font-mono text-[11px] text-slate-900 tabular-nums">
-                                    EVA Pré: {ev.eva_before ?? '—'}/10 · EVA Pós:{' '}
-                                    {ev.eva_after ?? '—'}/10
-                                    {ev.adherence_level
-                                      ? ` · Adesão: ${ADHERENCE_LABELS[ev.adherence_level]}`
-                                      : ''}
-                                  </td>
-                                </tr>
-                              )}
-                            </tbody>
-                          </table>
-                        )}
-
-                        {ev.restricted_clinical_record ? (
-                          <div className="border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2 text-[11.5px] print-avoid-break">
-                            <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-700">
-                              Registro Restrito ({ev.restricted_category || 'Autor'})
-                            </p>
-                            <p className="mt-1 whitespace-pre-line text-slate-900">
-                              {ev.restricted_clinical_record}
-                            </p>
-                          </div>
-                        ) : ev.restrictedRecordHidden ? (
-                          <div className="flex items-center gap-1.5 border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600 print-avoid-break">
-                            <Lock className="h-3 w-3 shrink-0" />
-                            <span>
-                              Registro Restrito (RestrictedClinicalRecord) preservado ao autor responsável (LGPD Art. 11).
-                            </span>
-                          </div>
-                        ) : null}
-
-                        {(ev.rectifications ?? []).length > 0 && (
-                          <div className="space-y-1.5 pt-1">
-                            {(ev.rectifications ?? []).map((rect) => (
-                              <div
-                                key={rect.id}
-                                className="border-y border-amber-300 bg-amber-50/60 px-3 py-2 text-[11px] print-avoid-break"
-                              >
-                                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                                  <span className="font-bold text-amber-950">
-                                    Nota de Retificação ·{' '}
-                                    <span className="font-mono tabular-nums">
-                                      {formatDocumentUtcShort(rect.created_at_utc)}
-                                    </span>
-                                  </span>
-                                  <span className="font-mono text-[10px] text-amber-900">
-                                    {rect.author_name} ·{' '}
-                                    {rect.author_council_number || '—'} · IP:{' '}
-                                    {rect.source_ip}
-                                  </span>
-                                </div>
-                                <p className="mt-1 text-amber-950">
-                                  <strong>Justificativa:</strong>{' '}
-                                  {rect.justification}
+                            {ev.restricted_clinical_record ? (
+                              <div className="border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2 text-[11.5px] print-avoid-break">
+                                <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-700">
+                                  Registro Restrito ({ev.restricted_category || 'Autor'})
                                 </p>
-                                <p className="mt-0.5 whitespace-pre-line text-amber-950">
-                                  {rect.rectified_content}
+                                <p className="mt-1 whitespace-pre-line text-slate-900">
+                                  {ev.restricted_clinical_record}
                                 </p>
                               </div>
-                            ))}
-                          </div>
-                        )}
+                            ) : ev.restrictedRecordHidden ? (
+                              <div className="flex items-center gap-1.5 border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600 print-avoid-break">
+                                <Lock className="h-3 w-3 shrink-0" />
+                                <span>
+                                  Registro Restrito (RestrictedClinicalRecord) preservado ao autor responsável (LGPD Art. 11).
+                                </span>
+                              </div>
+                            ) : null}
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-slate-300 pt-2 font-mono text-[10px] text-slate-600">
-                          <span>
-                            Autoria Inalterável: {ev.author_name} ·{' '}
-                            {ev.author_council_number || 'Registro não informado'}
-                          </span>
-                          <span>IP: {ev.source_ip}</span>
+                            {(ev.rectifications ?? []).length > 0 && (
+                              <div className="space-y-1.5 pt-1">
+                                {(ev.rectifications ?? []).map((rect) => (
+                                  <div
+                                    key={rect.id}
+                                    className="border-y border-amber-300 bg-amber-50/60 px-3 py-2 text-[11px] print-avoid-break"
+                                  >
+                                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                      <span className="font-bold text-amber-950">
+                                        Nota de Retificação ·{' '}
+                                        <span className="font-mono tabular-nums">
+                                          {formatDocumentUtcShort(rect.created_at_utc)}
+                                        </span>
+                                      </span>
+                                      <span className="font-mono text-[10px] text-amber-900">
+                                        {rect.author_name} ·{' '}
+                                        {rect.author_council_number || '—'} · IP:{' '}
+                                        {rect.source_ip}
+                                      </span>
+                                    </div>
+                                    <p className="mt-1 text-amber-950">
+                                      <strong>Justificativa:</strong>{' '}
+                                      {rect.justification}
+                                    </p>
+                                    <p className="mt-0.5 whitespace-pre-line text-amber-950">
+                                      {rect.rectified_content}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-slate-300 pt-2 font-mono text-[10px] text-slate-600">
+                              <span>
+                                Autoria Inalterável: {ev.author_name} ·{' '}
+                                {ev.author_council_number || 'Registro não informado'}
+                              </span>
+                              <span>IP: {ev.source_ip}</span>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      const rec = item.rec;
+                      const subtypeLabel = getRecordSubtypeLabel(
+                        rec.category,
+                        rec.record_type
+                      );
+
+                      return (
+                        <div
+                          key={`rec-${rec.id}`}
+                          className="space-y-2.5 border-y border-slate-300 py-3.5 text-xs"
+                        >
+                          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-2 print-avoid-break">
+                            <div>
+                              <span className="block text-[9px] font-bold uppercase tracking-wider text-emerald-800">
+                                {subtypeLabel}
+                              </span>
+                              <h3 className="text-[13px] font-bold text-slate-950">
+                                {rec.title}
+                              </h3>
+                            </div>
+                            <span className="font-mono text-[10px] text-slate-600 tabular-nums">
+                              Ocorrência:{' '}
+                              {formatDocumentDateTime(rec.occurred_at, tz)} ·{' '}
+                              {formatDocumentUtcShort(
+                                rec.finalized_at || rec.created_at
+                              )}
+                            </span>
+                          </div>
+
+                          <p className="whitespace-pre-line text-xs leading-relaxed text-slate-950">
+                            {rec.content}
+                          </p>
+
+                          {(rec.addenda ?? []).length > 0 && (
+                            <div className="space-y-1.5 pt-1">
+                              {rec.addenda.map((ad) => (
+                                <div
+                                  key={ad.id}
+                                  className="border-y border-amber-300 bg-amber-50/60 px-3 py-2 text-[11px] print-avoid-break"
+                                >
+                                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                    <span className="font-bold text-amber-950">
+                                      Nota Corretiva ·{' '}
+                                      <span className="font-mono tabular-nums">
+                                        {formatDocumentUtcShort(ad.created_at)}
+                                      </span>
+                                    </span>
+                                    <span className="font-mono text-[10px] text-amber-900">
+                                      {ad.author_name}
+                                      {ad.author_email ? ` · ${ad.author_email}` : ''}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 text-amber-950">
+                                    <strong>Justificativa:</strong> {ad.justification}
+                                  </p>
+                                  <p className="mt-0.5 whitespace-pre-line text-amber-950">
+                                    {ad.content}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-slate-300 pt-2 font-mono text-[10px] text-slate-600">
+                            <span>
+                              Autoria Inalterável: {rec.author_name}
+                              {rec.author_email ? ` · ${rec.author_email}` : ''}
+                            </span>
+                            <span>Registro de Prontuário Imutável</span>
+                          </div>
                         </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
+                </section>
+              )}
+
+              {/* Section IV: Attached Clinical Documents (if any) */}
+              {attachedDocumentRecords.length > 0 && (
+                <section className="space-y-2.5">
+                  <div className="flex items-baseline justify-between border-b-[1.5px] border-slate-900 pb-1">
+                    <h2 className="text-xs font-bold uppercase tracking-[0.06em] text-slate-950">
+                      IV. Documentos Clínicos Anexados
+                    </h2>
+                    <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                      {attachedDocumentRecords.length} documento(s)
+                    </span>
+                  </div>
+                  <table className="w-full border-collapse text-left text-[11.5px]">
+                    <thead>
+                      <tr className="border-y border-slate-400 bg-slate-50 text-[9.5px] font-bold uppercase tracking-wider text-slate-700">
+                        <th className="px-2.5 py-2">Data</th>
+                        <th className="px-2.5 py-2">Tipo</th>
+                        <th className="px-2.5 py-2">Título / Arquivo</th>
+                        <th className="px-2.5 py-2">Responsável</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 border-b border-slate-300">
+                      {attachedDocumentRecords.map((doc) => (
+                        <tr key={doc.id} className="break-inside-avoid">
+                          <td className="px-2.5 py-2 font-mono text-[11px] text-slate-900 tabular-nums whitespace-nowrap">
+                            {formatDocumentDateTime(doc.occurred_at, tz)}
+                          </td>
+                          <td className="px-2.5 py-2 text-slate-700">
+                            {getRecordSubtypeLabel('document', doc.record_type)}
+                          </td>
+                          <td className="px-2.5 py-2 text-slate-900">
+                            <div className="font-semibold">{doc.title}</div>
+                            {doc.document_name && (
+                              <div className="font-mono text-[10px] text-slate-500">
+                                Anexo: {doc.document_name}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-2 text-slate-700">
+                            {doc.author_name}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </section>
               )}
 

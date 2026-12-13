@@ -19,6 +19,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import type { AppointmentStatus } from '@/types/agenda';
 import type {
   DashboardAppointmentSummaryItem,
+  DashboardEvolutionPoint,
   DashboardPendingChargeItem,
   DashboardPendingEvolutionItem,
   DashboardPeriodFilter,
@@ -195,6 +196,8 @@ export async function GET(req: NextRequest) {
           noShowAppointments: 0,
           attendanceRatePct: 0,
           pendingEvolutionsCount: 0,
+          finalizedEvolutionsCount: 0,
+          avgEvaImprovement: null,
           expectedRevenueCents: 0,
           receivedRevenueCents: 0,
           openBalanceCents: 0,
@@ -202,6 +205,8 @@ export async function GET(req: NextRequest) {
           insuranceReceivedCents: 0,
           pendingChargesCount: 0,
         },
+        evolutionGranularity: 'day',
+        evolutionSeries: [],
         professionalBreakdown: [],
         recentAppointments: [],
         pendingEvolutions: [],
@@ -420,10 +425,24 @@ export async function GET(req: NextRequest) {
           }))
         : [];
 
-    // 4. Evolution pendencies (STRICTLY ONLY when visibility.show_clinical_pendencies === true)
+    // 4. Evolution pendencies & clinical evolutions + EVA trajectory (STRICTLY ONLY when visibility.show_clinical_pendencies === true)
     let evolutionsMigrationPending = false;
     let pendingEvolutions: DashboardPendingEvolutionItem[] = [];
     const pendingEvolByProf = new Map<string, number>();
+    let finalizedEvolutionsCount = 0;
+    let avgEvaImprovement: number | null = null;
+
+    type FinalizedEvolRow = {
+      id: string;
+      appointment_id: string;
+      professional_id: string | null;
+      eva_before: number | null;
+      eva_after: number | null;
+      finalized_at_utc: string | null;
+      created_at: string;
+      effectiveYmd: string;
+    };
+    const periodFinalizedEvols: FinalizedEvolRow[] = [];
 
     if (visibility.show_clinical_pendencies) {
       let pendQuery = supabase
@@ -439,7 +458,31 @@ export async function GET(req: NextRequest) {
         pendQuery = pendQuery.eq('professional_id', effectiveProfId);
       }
 
-      const pendRes = await pendQuery;
+      let finalizedEvolQuery = supabase
+        .from('clinical_evolutions')
+        .select(
+          'id, appointment_id, professional_id, unit_id, eva_before, eva_after, finalized_at_utc, created_at'
+        )
+        .eq('organization_id', orgId)
+        .eq('status', 'finalized')
+        .order('finalized_at_utc', { ascending: false })
+        .limit(1000);
+
+      if (effectiveUnitId) {
+        finalizedEvolQuery = finalizedEvolQuery.eq('unit_id', effectiveUnitId);
+      }
+      if (effectiveProfId && effectiveProfId !== '__unlinked__') {
+        finalizedEvolQuery = finalizedEvolQuery.eq(
+          'professional_id',
+          effectiveProfId
+        );
+      }
+
+      const [pendRes, finalizedEvolRes] = await Promise.all([
+        pendQuery,
+        finalizedEvolQuery,
+      ]);
+
       if (pendRes.error) {
         if (isMissingAgendaTableError(pendRes.error)) {
           evolutionsMigrationPending = true;
@@ -484,6 +527,59 @@ export async function GET(req: NextRequest) {
           sessionStartsAt: p.session_starts_at,
         }));
       }
+
+      if (!finalizedEvolRes.error && effectiveProfId !== '__unlinked__') {
+        const apptByIdMap = new Map(allMatchingAppts.map((a) => [a.id, a]));
+        const rawEvolRows = (finalizedEvolRes.data ?? []) as Array<{
+          id: string;
+          appointment_id: string;
+          professional_id: string | null;
+          eva_before: number | null;
+          eva_after: number | null;
+          finalized_at_utc: string | null;
+          created_at: string;
+        }>;
+
+        const evaReductions: number[] = [];
+        for (const ev of rawEvolRows) {
+          const matchedAppt = apptByIdMap.get(ev.appointment_id);
+          // When specialty filter is active, keep only evolutions tied to matching appointments
+          if (effectiveSpecId && !matchedAppt) continue;
+
+          const effectiveIso =
+            matchedAppt?.starts_at ?? ev.finalized_at_utc ?? ev.created_at;
+          const effectiveYmd = getYmdInTimezone(effectiveIso, tz);
+
+          if (!isYmdInRange(effectiveYmd, todayYmd, period, dateFrom, dateTo)) {
+            continue;
+          }
+
+          periodFinalizedEvols.push({
+            id: ev.id,
+            appointment_id: ev.appointment_id,
+            professional_id: ev.professional_id,
+            eva_before: ev.eva_before,
+            eva_after: ev.eva_after,
+            finalized_at_utc: ev.finalized_at_utc,
+            created_at: ev.created_at,
+            effectiveYmd,
+          });
+
+          if (ev.eva_before !== null && ev.eva_after !== null) {
+            evaReductions.push(ev.eva_before - ev.eva_after);
+          }
+        }
+
+        finalizedEvolutionsCount = periodFinalizedEvols.length;
+        if (evaReductions.length > 0) {
+          avgEvaImprovement =
+            Math.round(
+              (evaReductions.reduce((acc, v) => acc + v, 0) /
+                evaReductions.length) *
+                10
+            ) / 10;
+        }
+      }
     }
 
     // 5. Financial revenue & pendencies (STRICTLY ONLY when visibility.show_financial_summary === true)
@@ -505,6 +601,15 @@ export async function GET(req: NextRequest) {
         pendingChargesCount: number;
       }
     >();
+
+    const periodExpectedChargesForChart: Array<{
+      serviceDate: string;
+      expectedCents: number;
+    }> = [];
+    const periodConfirmedPaymentsForChart: Array<{
+      paidAt: string;
+      amountCents: number;
+    }> = [];
 
     if (visibility.show_financial_summary) {
       let chargesQuery = supabase
@@ -567,6 +672,10 @@ export async function GET(req: NextRequest) {
 
           expectedRevenueCents += expected;
           openBalanceCents += open;
+          periodExpectedChargesForChart.push({
+            serviceDate: c.service_date,
+            expectedCents: expected,
+          });
           if (open > 0 || c.status === 'pending' || c.status === 'partial') {
             pendingChargesCount += 1;
           }
@@ -603,6 +712,10 @@ export async function GET(req: NextRequest) {
           }
 
           receivedRevenueCents += pay.amount_cents;
+          periodConfirmedPaymentsForChart.push({
+            paidAt: pay.paid_at,
+            amountCents: pay.amount_cents,
+          });
           if (linkedCharge.billing_origin === 'insurance') {
             insuranceReceivedCents += pay.amount_cents;
           } else {
@@ -650,6 +763,170 @@ export async function GET(req: NextRequest) {
           }));
       }
     }
+
+    // 5b. Chronological evolution time-series (appointments + clinical EVA + revenue)
+    let evolutionGranularity: 'day' | 'month' = 'day';
+    if (period === 'all') {
+      evolutionGranularity = 'month';
+    } else if (period === 'custom') {
+      if (!dateFrom || !dateTo) {
+        evolutionGranularity = 'month';
+      } else {
+        const diffDays =
+          (Date.parse(`${dateTo}T12:00:00Z`) -
+            Date.parse(`${dateFrom}T12:00:00Z`)) /
+          86_400_000;
+        if (!Number.isFinite(diffDays) || diffDays > 45 || diffDays < 0) {
+          evolutionGranularity = 'month';
+        }
+      }
+    }
+
+    const toBucketKey = (ymd: string) =>
+      evolutionGranularity === 'day' ? ymd.slice(0, 10) : ymd.slice(0, 7);
+    const toBucketLabel = (key: string) => {
+      if (evolutionGranularity === 'day') {
+        const [, m, d] = key.split('-');
+        return `${d}/${m}`;
+      }
+      const [y, m] = key.split('-');
+      return `${m}/${y.slice(2)}`;
+    };
+
+    type BucketAcc = {
+      key: string;
+      label: string;
+      completedAppointments: number;
+      totalAppointments: number;
+      missedAppointments: number;
+      finalizedEvolutions: number;
+      evaBeforeSum: number;
+      evaBeforeCount: number;
+      evaAfterSum: number;
+      evaAfterCount: number;
+      evaSampleCount: number;
+      receivedCents: number;
+      expectedCents: number;
+    };
+
+    const bucketMap = new Map<string, BucketAcc>();
+    const ensureBucket = (key: string): BucketAcc => {
+      let existing = bucketMap.get(key);
+      if (!existing) {
+        existing = {
+          key,
+          label: toBucketLabel(key),
+          completedAppointments: 0,
+          totalAppointments: 0,
+          missedAppointments: 0,
+          finalizedEvolutions: 0,
+          evaBeforeSum: 0,
+          evaBeforeCount: 0,
+          evaAfterSum: 0,
+          evaAfterCount: 0,
+          evaSampleCount: 0,
+          receivedCents: 0,
+          expectedCents: 0,
+        };
+        bucketMap.set(key, existing);
+      }
+      return existing;
+    };
+
+    // Seed continuous timeline for daily views
+    if (evolutionGranularity === 'day') {
+      if (period === 'day') {
+        ensureBucket(todayYmd);
+      } else if (period === 'week') {
+        for (let i = -6; i <= 0; i++) {
+          ensureBucket(addDaysYmd(todayYmd, i));
+        }
+      } else if (period === 'month') {
+        const startMonth = `${todayYmd.slice(0, 7)}-01`;
+        let cursor = startMonth;
+        while (cursor <= todayYmd) {
+          ensureBucket(cursor);
+          cursor = addDaysYmd(cursor, 1);
+        }
+      } else if (period === 'custom' && dateFrom && dateTo) {
+        let cursor = dateFrom;
+        let guard = 0;
+        while (cursor <= dateTo && guard < 46) {
+          ensureBucket(cursor);
+          cursor = addDaysYmd(cursor, 1);
+          guard += 1;
+        }
+      }
+    }
+
+    if (visibility.show_appointments_metrics) {
+      for (const a of periodAppts) {
+        const ymd = getYmdInTimezone(a.starts_at, tz);
+        if (!DATE_REGEX.test(ymd)) continue;
+        const b = ensureBucket(toBucketKey(ymd));
+        b.totalAppointments += 1;
+        if (a.status === 'completed') {
+          b.completedAppointments += 1;
+        } else if (a.status === 'canceled' || a.status === 'no_show') {
+          b.missedAppointments += 1;
+        }
+      }
+    }
+
+    if (visibility.show_clinical_pendencies) {
+      for (const ev of periodFinalizedEvols) {
+        if (!DATE_REGEX.test(ev.effectiveYmd)) continue;
+        const b = ensureBucket(toBucketKey(ev.effectiveYmd));
+        b.finalizedEvolutions += 1;
+        if (ev.eva_before !== null || ev.eva_after !== null) {
+          b.evaSampleCount += 1;
+        }
+        if (ev.eva_before !== null) {
+          b.evaBeforeSum += ev.eva_before;
+          b.evaBeforeCount += 1;
+        }
+        if (ev.eva_after !== null) {
+          b.evaAfterSum += ev.eva_after;
+          b.evaAfterCount += 1;
+        }
+      }
+    }
+
+    if (visibility.show_financial_summary) {
+      for (const chg of periodExpectedChargesForChart) {
+        if (!DATE_REGEX.test(chg.serviceDate)) continue;
+        ensureBucket(toBucketKey(chg.serviceDate)).expectedCents +=
+          chg.expectedCents;
+      }
+      for (const pay of periodConfirmedPaymentsForChart) {
+        if (!DATE_REGEX.test(pay.paidAt)) continue;
+        ensureBucket(toBucketKey(pay.paidAt)).receivedCents += pay.amountCents;
+      }
+    }
+
+    const evolutionSeries: DashboardEvolutionPoint[] = Array.from(
+      bucketMap.values()
+    )
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((b) => ({
+        key: b.key,
+        label: b.label,
+        completedAppointments: b.completedAppointments,
+        totalAppointments: b.totalAppointments,
+        missedAppointments: b.missedAppointments,
+        finalizedEvolutions: b.finalizedEvolutions,
+        avgEvaBefore:
+          b.evaBeforeCount > 0
+            ? Math.round((b.evaBeforeSum / b.evaBeforeCount) * 10) / 10
+            : null,
+        avgEvaAfter:
+          b.evaAfterCount > 0
+            ? Math.round((b.evaAfterSum / b.evaAfterCount) * 10) / 10
+            : null,
+        evaSampleCount: b.evaSampleCount,
+        receivedCents: b.receivedCents,
+        expectedCents: b.expectedCents,
+      }));
 
     // 6. Per-professional breakdown (ONLY when visibility.show_revenue_by_professional === true)
     let professionalBreakdown: DashboardProfessionalBreakdownRow[] = [];
@@ -819,6 +1096,8 @@ export async function GET(req: NextRequest) {
         noShowAppointments,
         attendanceRatePct,
         pendingEvolutionsCount: pendingEvolutions.length,
+        finalizedEvolutionsCount,
+        avgEvaImprovement,
         expectedRevenueCents,
         receivedRevenueCents,
         openBalanceCents,
@@ -826,6 +1105,8 @@ export async function GET(req: NextRequest) {
         insuranceReceivedCents,
         pendingChargesCount,
       },
+      evolutionGranularity,
+      evolutionSeries,
       professionalBreakdown,
       recentAppointments,
       pendingEvolutions,
